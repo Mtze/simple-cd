@@ -19,13 +19,13 @@ participant "GitHub" as GH
 U -> UI : click Deploy
 UI -> CORE : GET /api/targets/{id}/plan?artifact=12
 CORE -> PG : readiness, last successful snapshot,\ntarget state
-CORE --> UI : status, reasons, diff,\nneedsOverride
+CORE --> UI : status, reasons, diff,\ndigest, needsOverride
 UI -> U : show diff and lock state
 U -> UI : tick "I reviewed", Deploy
-UI -> CORE : POST /api/targets/{id}/deployments\n{artifactId, confirm, override}
+UI -> CORE : POST /api/targets/{id}/deployments\n{artifactId, digest, override}
 CORE -> CORE : permissions, readiness,\nregistry recheck, diff
-alt diff and not confirmed
-  CORE --> UI : 409 confirmation_required
+alt plan changed since (digest differs)
+  CORE --> UI : 409 plan_changed,\nnew diff and digest
 else
   CORE -> PG : BEGIN
   CORE -> PG : SELECT target_state FOR UPDATE

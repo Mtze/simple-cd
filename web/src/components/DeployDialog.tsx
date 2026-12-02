@@ -11,7 +11,7 @@ import { Modal } from './Modal';
 export function DeployDialog({ target, artifact, onClose }: { target: Target; artifact: ArtifactBrief; onClose: () => void }) {
   const plan = useApi(`plan:${target.id}:${artifact.id}`, () => api.plan(target.id, artifact.id));
   // Values a failed submit taught us; they win over the plan.
-  const [diffOverride, setDiffOverride] = useState<string | null>(null);
+  const [diffOverride, setDiffOverride] = useState<{ diff: string; digest: string } | null>(null);
   const [reasonsOverride, setReasonsOverride] = useState<string[] | null>(null);
   const [lockOverride, setLockOverride] = useState<{ holder: string; until: string } | null>(null);
   const [inMaintenance, setInMaintenance] = useState(false);
@@ -26,7 +26,8 @@ export function DeployDialog({ target, artifact, onClose }: { target: Target; ar
   if (!p) {
     body = plan.error ? <ErrorBox error={plan.error} /> : <Loading />;
   } else {
-    const diff = diffOverride ?? p.diff ?? '';
+    const diff = diffOverride?.diff ?? p.diff ?? '';
+    const digest = diffOverride?.digest ?? p.digest;
     const reasons = reasonsOverride ?? p.reasons ?? [];
     const needsOverride = p.needsOverride || lockOverride !== null;
     const holder = lockOverride?.holder ?? p.lockHolder ?? 'someone';
@@ -41,7 +42,7 @@ export function DeployDialog({ target, artifact, onClose }: { target: Target; ar
       try {
         const d = await api.deploy(target.id, {
           artifactId: artifact.id,
-          confirm: diff !== '' && reviewed,
+          digest,
           override: needsOverride && takeover,
         });
         onClose();
@@ -50,8 +51,8 @@ export function DeployDialog({ target, artifact, onClose }: { target: Target; ar
         setError(describeError(e, p.permissions.override));
         if (e instanceof ApiError) {
           const b = e.body;
-          if (e.code === 'confirmation_required') {
-            setDiffOverride(typeof b.diff === 'string' ? b.diff : '');
+          if (e.code === 'plan_changed') {
+            setDiffOverride({ diff: typeof b.diff === 'string' ? b.diff : '', digest: String(b.digest ?? '') });
             setReviewed(false);
           } else if (e.code === 'locked') {
             setLockOverride({ holder: String(b.holder ?? 'someone'), until: String(b.until ?? '') });
@@ -155,8 +156,8 @@ function describeError(e: unknown, canOverride: boolean): string {
   if (!(e instanceof ApiError)) return errorMessage(e);
   const b = e.body;
   switch (e.code) {
-    case 'confirmation_required':
-      return 'The configuration changed. Review the diff below and confirm to continue.';
+    case 'plan_changed':
+      return 'Someone deployed here since you opened this dialog. Review the new diff below and confirm to continue.';
     case 'locked': {
       const until = typeof b.until === 'string' && b.until ? ` until ${formatAbsolute(b.until)}` : '';
       return canOverride

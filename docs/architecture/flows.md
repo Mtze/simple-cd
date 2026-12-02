@@ -27,9 +27,9 @@ When the stored run is newer than the incoming one, nothing changes; otherwise c
 
 ![UML sequence diagram of a manual deploy](diagrams/seq-deploy.svg)
 
-The deploy dialog first asks for a plan, which computes readiness, the diff against the last successful deployment and the lock situation without changing anything.
-On **Deploy**, core checks permissions, readiness, the registry and the diff again.
-If the configuration changed and the user has not confirmed, it answers `409 confirmation_required` with the diff.
+The deploy dialog first asks for a plan, which computes readiness, the diff against the last successful deployment, the lock situation and a digest of the plan without changing anything.
+On **Deploy**, the dialog sends the digest; core checks permissions, readiness, the registry and the diff again.
+If someone deployed to the slot since the plan, the digest no longer matches and core answers `409 plan_changed` with the new diff and digest.
 Then one transaction locks the target's state row (`SELECT ... FOR UPDATE`), rejects maintenance and foreign locks, inserts the pending deployment (the unique index on target and slot rejects a busy slot) and takes or extends the lock.
 The worker on the leader replica picks the pending row up within two seconds, creates the Job, marks the deployment running and creates a GitHub deployment.
 The executor logs in to Vault, reads the kubeconfig and values and runs Helm.

@@ -500,3 +500,37 @@ func TestBuildSpec(t *testing.T) {
 		t.Fatalf("teardown spec = %+v, %v", spec.Helm, err)
 	}
 }
+
+func TestDeployWithPlanDigest(t *testing.T) {
+	s, _, _ := newService(t)
+	first := addArtifact(t, s, "aaa1111", 7, "replicas: 2\n")
+	d, err := s.Deploy(ctx, alice, DeployRequest{TargetID: "app-test", ArtifactID: first.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish(t, s, d, store.StatusSucceeded)
+
+	changed := addArtifact(t, s, "bbb2222", 7, "replicas: 5\n")
+	plan, err := s.PlanDeploy(ctx, alice, "app-test", changed.ID)
+	if err != nil || plan.Diff == "" || len(plan.Digest) != 16 {
+		t.Fatalf("plan = %+v, %v", plan, err)
+	}
+
+	// Someone else deploys to the slot after the plan was made: the old digest no longer holds.
+	other := addArtifact(t, s, "ccc3333", 7, "replicas: 3\n")
+	d, err = s.Deploy(ctx, alice, DeployRequest{TargetID: "app-test", ArtifactID: other.ID, Confirm: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish(t, s, d, store.StatusSucceeded)
+	var pc *PlanChangedError
+	_, err = s.Deploy(ctx, alice, DeployRequest{TargetID: "app-test", ArtifactID: changed.ID, Digest: plan.Digest})
+	if !errors.As(err, &pc) || pc.Digest == plan.Digest || !strings.Contains(pc.Diff, "-  replicas: 3") {
+		t.Fatalf("stale digest: %v", err)
+	}
+
+	// The new digest counts as confirmation.
+	if _, err := s.Deploy(ctx, alice, DeployRequest{TargetID: "app-test", ArtifactID: changed.ID, Digest: pc.Digest}); err != nil {
+		t.Fatal(err)
+	}
+}

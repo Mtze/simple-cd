@@ -118,6 +118,7 @@ export type Plan = {
   status: TargetStatus;
   reasons: string[];
   diff: string;
+  digest: string; // send it with the deploy; the server refuses it if the plan changed since
   needsOverride: boolean;
   lockHolder?: string;
   lockUntil?: string;

@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -46,6 +48,12 @@ func (e *LockedError) Error() string {
 type ConfirmationError struct{ Diff string }
 
 func (e *ConfirmationError) Error() string { return "configuration changed, confirmation required" }
+
+// PlanChangedError is returned when a deploy names a plan digest that no
+// longer matches: someone deployed to the slot since the plan was made.
+type PlanChangedError struct{ Diff, Digest string }
+
+func (e *PlanChangedError) Error() string { return "the plan changed, review the new diff" }
 
 // RegistryChecker checks that an image or chart version exists.
 type RegistryChecker interface {
@@ -157,6 +165,7 @@ type Plan struct {
 	Status      string      `json:"status"`
 	Reasons     []string    `json:"reasons"`
 	Diff        string      `json:"diff"`
+	Digest      string      `json:"digest"` // names this plan; a deploy with it goes out only if the plan still holds
 	NeedsLock   bool        `json:"needsOverride"`
 	LockHolder  string      `json:"lockHolder,omitempty"`
 	LockUntil   *time.Time  `json:"lockUntil,omitempty"`
@@ -181,6 +190,7 @@ func (s *Service) PlanDeploy(ctx context.Context, u User, targetID string, artif
 			return nil, err
 		}
 	}
+	p.Digest = planDigest(t.ID, a.ID, p.Slot, p.Diff)
 	states, err := s.Store.TargetStates(ctx)
 	if err != nil {
 		return nil, err
@@ -195,6 +205,11 @@ func (s *Service) PlanDeploy(ctx context.Context, u User, targetID string, artif
 		p.NeedsLock, p.LockHolder, p.LockUntil = true, st.LockHolder, st.LockUntil
 	}
 	return p, nil
+}
+
+func planDigest(targetID string, artifactID int64, slot, diff string) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s\x00%s", targetID, artifactID, slot, diff)))
+	return hex.EncodeToString(sum[:8])
 }
 
 func (s *Service) diffFor(ctx context.Context, t config.Target, a *store.Artifact) (string, error) {
@@ -217,6 +232,9 @@ type DeployRequest struct {
 	ArtifactID int64  `json:"artifactId"`
 	Confirm    bool   `json:"confirm"`  // the user saw the diff
 	Override   bool   `json:"override"` // take over someone else's lock
+	// Digest of the plan the user reviewed; when set, it replaces Confirm and
+	// the deploy fails if the plan changed since.
+	Digest string `json:"digest"`
 }
 
 // Deploy starts a manual deployment. The worker picks the pending row up.
@@ -245,7 +263,11 @@ func (s *Service) Deploy(ctx context.Context, u User, req DeployRequest) (*store
 	if err != nil {
 		return nil, err
 	}
-	if d != "" && !req.Confirm {
+	if req.Digest != "" {
+		if now := planDigest(t.ID, a.ID, Slot(t, a), d); req.Digest != now {
+			return nil, &PlanChangedError{Diff: d, Digest: now}
+		}
+	} else if d != "" && !req.Confirm {
 		return nil, &ConfirmationError{Diff: d}
 	}
 	snap, err := Snapshot(t, a)
