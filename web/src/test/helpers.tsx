@@ -29,6 +29,7 @@ export function mockFetch(routes: Record<string, Handler>) {
 export const ME: Me = {
   user: { username: 'alice', name: 'Alice Example', email: 'alice@example.org', roles: ['project:org/app:developer'] },
   isAdmin: false,
+  roleRefreshSeconds: 300,
 };
 
 export function makeTarget(over: Partial<Target> = {}): Target {

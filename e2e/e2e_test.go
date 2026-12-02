@@ -565,3 +565,72 @@ func eventually(t *testing.T, timeout time.Duration, what string, ok func() bool
 		time.Sleep(time.Second)
 	}
 }
+
+// TestRoleRefresh grants and removes a role in Keycloak while a user is
+// logged in; the session must follow within oidc.roleRefresh (e2e/values.yaml).
+func TestRoleRefresh(t *testing.T) {
+	const role = "project:example/demo:developer"
+	c := newClient()
+	login(t, c, "guest")
+	user := kcAdmin(t, "GET", "/users?exact=true&username=guest", nil)[0]["id"]
+	client := kcAdmin(t, "GET", "/clients?clientId=simple-cd", nil)[0]["id"]
+	var grant []map[string]any
+	for _, r := range kcAdmin(t, "GET", fmt.Sprintf("/clients/%s/roles", client), nil) {
+		if r["name"] == role {
+			grant = append(grant, r)
+		}
+	}
+	if len(grant) != 1 {
+		t.Fatalf("role %s not in the realm", role)
+	}
+	mapping := fmt.Sprintf("/users/%s/role-mappings/clients/%s", user, client)
+	t.Cleanup(func() { kcAdmin(t, "DELETE", mapping, grant) })
+	hasRole := func(want bool) func() bool {
+		return func() bool {
+			var me struct{ User struct{ Roles []string } }
+			api(t, c, "GET", "/api/me", nil, &me, 200)
+			return slices.Contains(me.User.Roles, role) == want
+		}
+	}
+
+	kcAdmin(t, "POST", mapping, grant)
+	eventually(t, 30*time.Second, "the granted role in the session", hasRole(true))
+	kcAdmin(t, "DELETE", mapping, grant)
+	eventually(t, 30*time.Second, "the removed role to leave the session", hasRole(false))
+}
+
+// kcAdmin calls the admin API of the simple-cd realm as Keycloak's bootstrap admin.
+func kcAdmin(t *testing.T, method, path string, body any) []map[string]any {
+	t.Helper()
+	c := newClient()
+	resp, err := c.PostForm("http://keycloak:18081/realms/master/protocol/openid-connect/token",
+		url.Values{"grant_type": {"password"}, "client_id": {"admin-cli"}, "username": {"admin"}, "password": {"admin"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tok struct {
+		AccessToken string `json:"access_token"`
+	}
+	json.NewDecoder(resp.Body).Decode(&tok)
+	resp.Body.Close()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = strings.NewReader(string(b))
+	}
+	req, _ := http.NewRequest(method, "http://keycloak:18081/admin/realms/simple-cd"+path, rd)
+	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		t.Fatalf("keycloak %s %s: %s: %s", method, path, resp.Status, data)
+	}
+	var out []map[string]any
+	json.Unmarshal(data, &out)
+	return out
+}
