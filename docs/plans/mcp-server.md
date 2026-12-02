@@ -13,7 +13,7 @@ Status: built and committed (2026-12-02).
 - The chart value is `oidc.mcpClientID` next to the other OIDC values, not `mcp.clientID`.
 - The Keycloak client is documented in `docs/admin/keycloak.md` (section "MCP client"), not on its own admin page.
 - The e2e test logs in through the Keycloak form with the authorization code flow and PKCE, like a real MCP client, so the realm needs no password grant and `dev/` and `e2e/` share one realm file.
-- Built in one go as two commits instead of two pull requests: first the plan digest in core, API and UI (the step planned for afterwards), then the MCP endpoint with all tools, which builds on the digest.
+- Two stacked pull requests instead of read tools first and state-changing tools second: first the plan digest in core, API and UI (the step planned for afterwards), then the MCP endpoint with all tools, which builds on the digest.
 - `mcp.call` uses the tool name as the audit object.
 - The component and deployment diagrams show the coding agent as an external user of the Delivery and Authentication Services; the deploy sequence diagram shows the digest.
 
@@ -22,7 +22,8 @@ Status: built and committed (2026-12-02).
 - Spike: a real access token of `simple-cd-mcp` from the dev realm has `aud: simple-cd`, `azp: simple-cd-mcp`, `typ: Bearer` and `resource_access.simple-cd.roles`; Keycloak accepts the RFC 8707 `resource` parameter and serves RFC 8414 metadata at both paths.
 - Go tests with the dev Postgres, UI tests, `helm lint`, the e2e run in kind with a deploy through MCP.
 - Claude Code 2.1.333 (headless, token passed as a header) lists projects through the endpoint and asks for permission before `deploy` even with the tool in `--allowedTools`.
-- Not verified: the interactive OAuth login of `claude mcp add --client-id simple-cd-mcp --callback-port 8976` in the browser.
+- By hand against `make run`: `claude mcp add --transport http --client-id simple-cd-mcp --callback-port 8976`, then `claude mcp login simple-cd` with the browser login as `alice`; Claude Code finds Keycloak through the protected resource metadata, sends the `resource` parameter, and the read tools (`whoami`, `list_projects`, `plan_deployment`) work with the stored token.
+- Not verified by hand: the confirmation prompt before `deploy` in an interactive Claude Code session (the headless check above covers that it asks).
 
 ## Decisions
 

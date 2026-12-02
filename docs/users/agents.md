@@ -21,7 +21,7 @@ Your platform admin turns the endpoint on and tells you the client ID, usually `
 claude mcp add --transport http --client-id simple-cd-mcp --callback-port 8976 simple-cd https://cd.example.org/mcp
 ```
 
-Then run `/mcp` in Claude Code, pick `simple-cd` and log in to Keycloak in the browser.
+Then run `/mcp` in Claude Code, pick `simple-cd` and log in to Keycloak in the browser, or run `claude mcp login simple-cd` in the shell.
 Claude Code keeps the token and renews it.
 
 Other MCP clients work the same way: give them the URL `https://cd.example.org/mcp` and the client ID, and ask your admin to add the client's redirect URI to the Keycloak client.
