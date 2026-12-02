@@ -23,7 +23,7 @@ Status: built and committed (2026-12-02).
 - Go tests with the dev Postgres, UI tests, `helm lint`, the e2e run in kind with a deploy through MCP.
 - Claude Code 2.1.333 (headless, token passed as a header) lists projects through the endpoint and asks for permission before `deploy` even with the tool in `--allowedTools`.
 - By hand against `make run`: `claude mcp add --transport http --client-id simple-cd-mcp --callback-port 8976`, then `claude mcp login simple-cd` with the browser login as `alice`; Claude Code finds Keycloak through the protected resource metadata, sends the `resource` parameter, and the read tools (`whoami`, `list_projects`, `plan_deployment`) work with the stored token.
-- Not verified by hand: the confirmation prompt before `deploy` in an interactive Claude Code session (the headless check above covers that it asks).
+- Interactive Claude Code 2.1.333 in auto mode, with `deploy` in `--allowedTools`: after `list_artifacts` and `plan_deployment` it stops with "Do you want to proceed?" and shows `target`, `artifactId`, `sha`, `refName` and `digest`. Cancelled without a deploy.
 
 ## Decisions
 
