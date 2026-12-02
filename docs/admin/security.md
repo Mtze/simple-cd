@@ -58,6 +58,13 @@ The server checks permissions on every request; the UI only hides what the user 
 Locks, maintenance and the slot are checked inside one database transaction that locks the target's state row, so two requests cannot both win.
 Auto-deploys need a request from the repository and a matching rule on the target, and they never override maintenance or locks.
 
+### Coding agents
+
+The [MCP endpoint](../reference/mcp.md) accepts only Keycloak access tokens of the MCP client, never the session cookie, so other websites cannot use it through a user's browser.
+An agent has its user's roles and no more, and it cannot do everything the user can: it deploys only the plan it showed (by digest), never takes over a lock and only releases its user's own lock.
+Pull request titles and logs that reach an agent can carry prompt injection; these rules hold whatever the agent was told, and Claude Code asks the user before every change.
+`mcp: false` keeps agents from changing a target, for example production.
+
 ## Secrets
 
 - Deployment secrets live in Vault only. The server has no Vault access.

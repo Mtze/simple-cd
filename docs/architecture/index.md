@@ -48,6 +48,7 @@ Two component diagrams show them: one for the server, one for the executor and t
 | Deployment Scheduler | | Delivery Rules Service, Job Control Service, Deployment Status Service, Persistence Service |
 | Job Launcher | Job Control Service | Workload Service |
 | simple-cd Console | | Delivery Service, Authentication Service |
+| Coding Agent (external, any MCP client) | | Delivery Service, Authentication Service |
 | simple-cd Database | Persistence Service | |
 | Secret Loader | Secret Access Service | Secret Service |
 | Helm Deployer | | Secret Access Service, Registry Service, Release Service |
@@ -77,11 +78,12 @@ In code the components map to packages: Delivery API `internal/api`, Session Man
 | Node | Runs | Notes |
 |---|---|---|
 | Web Browser | simple-cd Console | React 19, embedded in the server binary and served by it |
+| Developer Machine | Coding Agent | Claude Code or another MCP client, logs in as the public Keycloak client `simple-cd-mcp` |
 | Delivery Cluster, pod `simple-cd` | simple-cd Server | Go 1.27, distroless, `:8080`, 2 or more replicas behind a Service and an HTTPRoute on the platform's Gateway, service account `simple-cd` |
 | Delivery Cluster, pod `simple-cd-executor` Job | simple-cd Executor | one Job per deployment in the same namespace, service account `simple-cd-executor` without Kubernetes permissions |
 | Delivery Cluster, API Server | Kubernetes Control Plane | creates and watches the executor Jobs |
 | PostgreSQL | simple-cd Database | PostgreSQL 18, operated outside the chart (managed service or an operator such as CloudNativePG) |
-| Keycloak | Keycloak Identity Provider | confidential client with PKCE |
+| Keycloak | Keycloak Identity Provider | confidential client with PKCE for the server, public client with PKCE for MCP clients |
 | Vault | HashiCorp Vault | Kubernetes auth method, KV v2 |
 | github.com | GitHub | GitHub App with webhooks |
 | GitHub Actions Runner | cd-publish Action | runs in each project's workflow |
@@ -94,6 +96,8 @@ In code the components map to packages: Delivery API `internal/api`, Session Man
 |---|---|---|
 | Web Browser to `simple-cd` pod | Delivery Service | HTTPS :443 through the Gateway (Gateway API HTTPRoute) |
 | Web Browser to Keycloak | Authentication Service | HTTPS, OIDC authorization code with PKCE |
+| Developer Machine to `simple-cd` pod | Delivery Service | HTTPS :443 through the Gateway, MCP (JSON-RPC) at `/mcp` with a bearer token |
+| Developer Machine to Keycloak | Authentication Service | HTTPS, OAuth authorization code with PKCE and a loopback redirect |
 | `simple-cd` pod to Keycloak | Authentication Service | HTTPS (discovery, token exchange, JWKS) |
 | `simple-cd` pod to PostgreSQL | Persistence Service | TCP :5432 |
 | `simple-cd` pod to API Server | Workload Service | HTTPS :6443 |

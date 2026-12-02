@@ -13,7 +13,7 @@ Go server with an embedded React UI, Postgres, Keycloak (OIDC), a GitHub App, a 
 | `cmd/simple-cd`, `cmd/simple-cd-executor` | server and executor commands, all `SIMPLECD_*` settings |
 | `internal/core` | domain rules: permissions, readiness, slots, locks, deploy, auto-deploy |
 | `internal/store` | Postgres with `pgx`, embedded migrations in `internal/store/migrations/NNN_*.sql` |
-| `internal/api`, `internal/auth` | HTTP API, SSE log stream, webhooks, login and sessions |
+| `internal/api`, `internal/auth` | HTTP API, SSE log stream, webhooks, MCP endpoint, login, sessions and bearer tokens |
 | `internal/ingest`, `internal/github`, `internal/registry` | webhooks to artifacts, GitHub App client, OCI existence checks |
 | `internal/worker`, `internal/runner`, `internal/executor` | background loop, Job creation, the code that runs inside the Job |
 | `internal/config`, `internal/repoconfig` | target configuration; what a repository contributes (`.cd.yaml`, `deploy.json`) |
@@ -64,6 +64,7 @@ The `security-invariants` skill has the full checklist.
 - The server never reads deployment secrets; only the executor Job reads them from Vault.
 - Every state-changing route checks the role on the server, and `POST`/`PUT`/`DELETE` need `X-Requested-With: simple-cd`.
 - Login needs a client role; login state lives in a per-login cookie; `return` only accepts local paths.
+- `/mcp` takes only bearer tokens of the MCP client (`azp` and `typ` checked), never cookies; agents deploy only a matching plan digest, never override locks and release only their own.
 
 ## Skills
 

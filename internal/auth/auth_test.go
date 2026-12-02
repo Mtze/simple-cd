@@ -238,3 +238,46 @@ func TestSafeReturn(t *testing.T) {
 		}
 	}
 }
+
+func TestBearerUser(t *testing.T) {
+	kc := newKeycloak(t)
+	a, err := New(context.Background(), Config{Issuer: kc.URL, ClientID: "simple-cd", MCPClientID: "simple-cd-mcp", BaseURL: "http://localhost:8080"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := func(change func(map[string]any)) string {
+		c := map[string]any{
+			"iss": kc.URL, "aud": "simple-cd", "azp": "simple-cd-mcp", "typ": "Bearer", "sub": "u-1",
+			"exp": time.Now().Add(time.Minute).Unix(), "iat": time.Now().Unix(), "preferred_username": "alice",
+			"resource_access": map[string]any{"simple-cd": map[string]any{"roles": []string{"project:org/app:developer"}}},
+		}
+		if change != nil {
+			change(c)
+		}
+		return kc.sign(c)
+	}
+	u, err := a.BearerUser(context.Background(), token(nil))
+	if err != nil || u.Username != "alice" || strings.Join(u.Roles, ",") != "project:org/app:developer" {
+		t.Fatalf("valid token: %+v, %v", u, err)
+	}
+	for name, change := range map[string]func(map[string]any){
+		"wrong audience":    func(c map[string]any) { c["aud"] = "other" },
+		"other client":      func(c map[string]any) { c["azp"] = "simple-cd" },
+		"ID token":          func(c map[string]any) { c["typ"] = "ID" },
+		"expired":           func(c map[string]any) { c["exp"] = time.Now().Add(-time.Minute).Unix() },
+		"other issuer":      func(c map[string]any) { c["iss"] = "https://evil.example" },
+		"no role":           func(c map[string]any) { delete(c, "resource_access") },
+		"reserved username": func(c map[string]any) { c["preferred_username"] = "auto-deploy" },
+	} {
+		if _, err := a.BearerUser(context.Background(), token(change)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if _, err := a.BearerUser(context.Background(), "not-a-jwt"); err == nil {
+		t.Error("garbage accepted")
+	}
+	off, _ := New(context.Background(), Config{Issuer: kc.URL, ClientID: "simple-cd", BaseURL: "http://localhost:8080"}, nil)
+	if _, err := off.BearerUser(context.Background(), token(nil)); err == nil {
+		t.Error("accepted without an MCP client")
+	}
+}

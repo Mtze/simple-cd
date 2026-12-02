@@ -24,6 +24,7 @@ simple-cd sees the artifacts they publish, checks that they are complete, and le
 - Keycloak roles per project (developer, maintainer), per target and for platform admins
 - Secrets read from Vault by the executor Job, never by the server
 - Audit log, retention, leader-elected background worker, stateless replicas
+- MCP endpoint, so coding agents such as Claude Code can read builds and logs and deploy after the user confirms
 
 ## Who it is for
 

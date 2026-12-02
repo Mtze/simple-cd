@@ -15,8 +15,9 @@ Types like `Deployment`, `Target` and `Artifact` are the classes of the [object 
 
 ## Delivery Service
 
-Provided by the Delivery API, used by the simple-cd Console.
+Provided by the Delivery API, used by the simple-cd Console and by coding agents.
 Over the wire it is the JSON API described in the [HTTP API reference](../reference/api.md); `streamLog` is the Server-Sent Events stream.
+Coding agents reach the same operations as tools of the [MCP endpoint](../reference/mcp.md), with stricter rules for changes.
 
 ![UML interface of the Delivery Service](uml/services/delivery-service.svg)
 

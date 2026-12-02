@@ -138,6 +138,7 @@ Fields that apply to every type:
 | `jobTimeout` | no | `defaults.jobTimeout` | maximum deployment run time for this target, positive |
 | `autoDeploy.from` | with `autoDeploy` | | sources allowed to auto-deploy: any of `pr`, `branch`, `release`, not empty |
 | `autoDeploy.branches` | no | all branches | only for `from: [branch]`: branch names that may auto-deploy |
+| `mcp` | no | `true` | `false` refuses deploys, lock releases and maintenance changes through the [MCP endpoint](../reference/mcp.md) on this target; agents can still read it |
 
 Every target needs at least one allowed registry, from its project or from `defaults.registries`.
 

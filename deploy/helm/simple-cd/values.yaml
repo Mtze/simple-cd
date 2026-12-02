@@ -26,6 +26,9 @@ oidc:
   issuer: https://keycloak.example.org/realms/main
   clientID: simple-cd
   sessionTTL: 4h
+  # Public Keycloak client of MCP clients such as Claude Code (docs/admin/keycloak.md).
+  # Empty turns the /mcp endpoint off.
+  mcpClientID: ""
 
 github:
   appID: ""

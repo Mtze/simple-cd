@@ -33,6 +33,32 @@ Logging out ends the simple-cd session and sends the browser to Keycloak's end-s
 The issuer URL is the realm URL, for example `https://keycloak.example.org/realms/main`.
 simple-cd fetches the discovery document at start and refuses to start when Keycloak is unreachable.
 
+## MCP client (optional)
+
+Coding agents such as Claude Code reach simple-cd through its [MCP endpoint](../reference/mcp.md).
+They log in with their own public client, so the agent gets an access token in the user's name and never sees the client secret of the server.
+
+Create a second OpenID Connect client, for example `simple-cd-mcp`:
+
+| Setting | Value |
+|---|---|
+| Client ID | `simple-cd-mcp` (the same as `oidc.mcpClientID` / `SIMPLECD_MCP_CLIENT_ID`) |
+| Client authentication | Off (public client) |
+| Standard flow | On |
+| Direct access grants | Off |
+| Valid redirect URIs | `http://localhost:8976/callback` and `http://127.0.0.1:8976/callback` for Claude Code with `--callback-port 8976`; add the loopback URIs of other MCP clients your people use |
+| Web origins | not needed |
+| Advanced > Proof Key for Code Exchange Code Challenge Method | `S256` |
+| Client scopes | the realm defaults, including `roles`, `profile` and `email` |
+| Full scope allowed | On |
+
+The default `roles` scope puts the user's client roles of `simple-cd` into the access token under `resource_access.simple-cd.roles` and adds `simple-cd` to its audience.
+simple-cd accepts a token on `/mcp` only when its audience contains `simple-cd`, its `azp` is the MCP client and its `typ` is `Bearer`.
+An ID token, or a token of any other client, does not work there.
+
+The roles in the access token are the same client roles as for the UI, so an agent can never do more than its user.
+Role changes apply with the next access token, after at most its lifespan (5 minutes by default).
+
 ## Roles
 
 All roles are **client roles of the simple-cd client**:

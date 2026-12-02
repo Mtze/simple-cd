@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -132,6 +133,40 @@ func TestDelivery(t *testing.T) {
 		waitStatus(t, "e2e-test", sha(1), "success")
 	})
 
+	t.Run("deploy through MCP", func(t *testing.T) {
+		if mainArtifact == 0 {
+			t.Skip("no artifact")
+		}
+		token := mcpToken(t, "alice")
+		var projects []struct{ Name string }
+		mcpTool(t, token, "list_projects", nil, &projects)
+		if len(projects) == 0 || projects[0].Name != repo {
+			t.Fatalf("projects = %+v", projects)
+		}
+		var plan struct{ Digest string }
+		mcpTool(t, token, "plan_deployment", map[string]any{"target": "e2e-test", "artifactId": mainArtifact}, &plan)
+		var d struct {
+			ID          int64
+			ActorDetail string
+		}
+		mcpTool(t, token, "deploy", map[string]any{"target": "e2e-test", "artifactId": mainArtifact, "sha": sha(1), "refName": "main", "digest": plan.Digest}, &d)
+		if d.ActorDetail != "via MCP" {
+			t.Errorf("actorDetail = %q", d.ActorDetail)
+		}
+		var log struct {
+			Status   string
+			Finished bool
+			Log      string
+		}
+		eventually(t, 3*time.Minute, "MCP deployment finished", func() bool {
+			mcpTool(t, token, "get_deployment_log", map[string]any{"id": d.ID, "lines": 500}, &log)
+			return log.Finished
+		})
+		if log.Status != "succeeded" || !strings.Contains(log.Log, "helm upgrade --install demo") {
+			t.Fatalf("deployment %d %s:\n%s", d.ID, log.Status, log.Log)
+		}
+	})
+
 	t.Run("preview from pull request to teardown", func(t *testing.T) {
 		publish(t, run{ID: runID(3), SHA: sha(3), Image: image, Event: "pull_request", Branch: "feature", PR: pr,
 			AutoDeploy: []string{"e2e-previews"}})
@@ -180,6 +215,90 @@ func login(t *testing.T, c *http.Client, user string) {
 	api(t, c, "GET", "/api/me", nil, &me, 200)
 	if me.User.Username != user {
 		t.Fatalf("logged in as %q, want %q", me.User.Username, user)
+	}
+}
+
+// mcpToken logs in like an MCP client: authorization code flow with PKCE for
+// the public client simple-cd-mcp, stopping at the redirect to the loopback port.
+func mcpToken(t *testing.T, user string) string {
+	t.Helper()
+	const issuer, redirect = "http://keycloak:18081/realms/simple-cd", "http://localhost:8976/callback"
+	c := newClient()
+	c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if strings.HasPrefix(r.URL.String(), redirect) {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+	verifier := fmt.Sprintf("%064x", time.Now().UnixNano())
+	sum := sha256.Sum256([]byte(verifier))
+	q := url.Values{"client_id": {"simple-cd-mcp"}, "response_type": {"code"}, "scope": {"openid"}, "redirect_uri": {redirect},
+		"state": {"e2e"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}}
+	resp, err := c.Get(issuer + "/protocol/openid-connect/auth?" + q.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	m := regexp.MustCompile(`<form[^>]*action="([^"]+)"`).FindSubmatch(page)
+	if m == nil {
+		t.Fatalf("no login form at %s:\n%s", resp.Request.URL, page)
+	}
+	resp, err = c.PostForm(html.UnescapeString(string(m[1])), url.Values{"username": {user}, "password": {"dev"}, "credentialId": {""}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	loc, _ := url.Parse(resp.Header.Get("Location"))
+	resp, err = c.PostForm(issuer+"/protocol/openid-connect/token", url.Values{"grant_type": {"authorization_code"}, "client_id": {"simple-cd-mcp"},
+		"code": {loc.Query().Get("code")}, "redirect_uri": {redirect}, "code_verifier": {verifier}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var tok struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&tok); err != nil || tok.AccessToken == "" {
+		t.Fatalf("no access token: %s %v", resp.Status, err)
+	}
+	return tok.AccessToken
+}
+
+// mcpTool calls a tool over MCP (revision 2026-07-28) and decodes its JSON text into out.
+func mcpTool(t *testing.T, token, name string, args map[string]any, out any) {
+	t.Helper()
+	if args == nil {
+		args = map[string]any{}
+	}
+	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
+		"name": name, "arguments": args,
+		"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": map[string]any{}},
+	}})
+	req, _ := http.NewRequest("POST", server+"/mcp", strings.NewReader(string(b)))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("MCP-Protocol-Version", "2026-07-28")
+	req.Header.Set("Mcp-Method", "tools/call")
+	req.Header.Set("Mcp-Name", name)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var reply struct {
+		Result struct {
+			Content []struct{ Text string }
+			IsError bool
+		}
+		Error any
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&reply); err != nil || reply.Error != nil || reply.Result.IsError || len(reply.Result.Content) == 0 {
+		t.Fatalf("%s: %s %+v %v", name, resp.Status, reply, err)
+	}
+	if err := json.Unmarshal([]byte(reply.Result.Content[0].Text), out); err != nil {
+		t.Fatalf("%s: %v", name, err)
 	}
 }
 

@@ -315,10 +315,10 @@ func TestDeployMaintenanceAndRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	finish(t, s, d, store.StatusSucceeded)
-	if err := s.ReleaseLock(ctx, bob, "app-test"); !errors.Is(err, ErrForbidden) {
+	if err := s.ReleaseLock(ctx, bob, "app-test", false); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("bob released alice's lock: %v", err)
 	}
-	if err := s.ReleaseLock(ctx, alice, "app-test"); err != nil {
+	if err := s.ReleaseLock(ctx, alice, "app-test", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Deploy(ctx, bob, req); err != nil {
@@ -334,7 +334,7 @@ func TestDeployRequiresConfirmationWhenConfigChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	finish(t, s, d, store.StatusSucceeded)
-	s.ReleaseLock(ctx, alice, "app-test")
+	s.ReleaseLock(ctx, alice, "app-test", false)
 
 	same := addArtifact(t, s, "bbb2222", 7, "replicas: 2\n")
 	d, err = s.Deploy(ctx, alice, DeployRequest{TargetID: "app-test", ArtifactID: same.ID})
@@ -529,8 +529,28 @@ func TestDeployWithPlanDigest(t *testing.T) {
 		t.Fatalf("stale digest: %v", err)
 	}
 
-	// The new digest counts as confirmation.
-	if _, err := s.Deploy(ctx, alice, DeployRequest{TargetID: "app-test", ArtifactID: changed.ID, Digest: pc.Digest}); err != nil {
+	// The new digest counts as confirmation and the actor detail lands on the deployment.
+	d, err = s.Deploy(ctx, alice, DeployRequest{TargetID: "app-test", ArtifactID: changed.ID, Digest: pc.Digest, ActorDetail: "via MCP"})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if got, _ := s.Store.Deployment(ctx, d.ID); got.ActorDetail != "via MCP" {
+		t.Fatalf("actor detail = %q", got.ActorDetail)
+	}
+}
+
+func TestReleaseOwnLockOnly(t *testing.T) {
+	s, _, _ := newService(t)
+	a := addArtifact(t, s, "aaa1111", 7, "replicas: 2\n")
+	d, err := s.Deploy(ctx, alice, DeployRequest{TargetID: "app-test", ArtifactID: a.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish(t, s, d, store.StatusSucceeded)
+	if err := s.ReleaseLock(ctx, maint, "app-test", true); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("maintainer released alice's lock with ownOnly: %v", err)
+	}
+	if err := s.ReleaseLock(ctx, alice, "app-test", true); err != nil {
+		t.Fatalf("alice could not release her own lock: %v", err)
 	}
 }

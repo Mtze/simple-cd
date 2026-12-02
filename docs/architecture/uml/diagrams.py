@@ -127,9 +127,10 @@ def components_server():
            points=[(1050, 670), (620, 670), (620, 690), (600, 690)])
 
     # outside the server
-    console = subsystem(d, 640, 40, 220, 110, "simple-cd\nConsole", size=15)
+    console = subsystem(d, 640, 40, 160, 110, "simple-cd\nConsole", size=15)
+    agent = component(d, 820, 40, 140, 110, "Coding Agent", "MCP client", stereotype="subsystem", external=True)
     keycloak = component(d, 340, 40, 220, 100, "Keycloak Identity Provider", stereotype="subsystem", external=True)
-    github = component(d, 880, 40, 460, 110, "GitHub", "repositories, workflow runs, deployments",
+    github = component(d, 980, 40, 360, 110, "GitHub", "repositories, workflow runs, deployments",
                        stereotype="subsystem", external=True)
     kube = component(d, 20, 560, 190, 90, "Kubernetes Control Plane", stereotype="subsystem", external=True)
     registry = component(d, 1320, 650, 200, 80, "OCI Registry", stereotype="subsystem", external=True)
@@ -138,7 +139,8 @@ def components_server():
     dsvc = ball(d, 750, 210, "")
     d.text(770, 190, 90, 40, "Delivery<br/>Service", size=13, bold=True)
     d.edge(api, dsvc, LINE, exit=(0.5, 0), entry=(0.5, 1))
-    d.edge(console, dsvc, SOCKET, exit=(0.5, 1), entry=(0.5, 0))
+    d.edge(console, dsvc, SOCKET, exit=(round(110 / 160, 4), 1), entry=(0.5, 0))
+    d.edge(agent, dsvc, SOCKET, exit=(round(30 / 140, 4), 1), entry=(0.5, 0), points=[(850, 175), (750, 175)])
 
     auth = ball(d, 450, 210, "")
     d.text(290, 190, 140, 40, "Authentication<br/>Service", align="right", size=13, bold=True)
@@ -146,20 +148,22 @@ def components_server():
     d.edge(session, auth, SOCKET, exit=(0.5, 0), entry=(0.5, 1))
     d.edge(console, auth, SOCKET, exit=(0, round(80 / 110, 4)), entry=(0.5, 1),
            points=[(600, 120), (600, 245), (450, 245)])
+    d.edge(agent, auth, SOCKET, exit=(0.5, 0), entry=(0.5, 1),
+           points=[(890, 20), (600, 20), (600, 245), (450, 245)])
 
     hook = ball(d, 1000, 210, "")
     d.text(890, 190, 90, 40, "Webhook<br/>Service", align="right", size=13, bold=True)
     d.edge(intake, hook, LINE, exit=(round(60 / 220, 4), 0), entry=(0.5, 1))
-    d.edge(github, hook, SOCKET, exit=(round(120 / 460, 4), 1), entry=(0.5, 0))
+    d.edge(github, hook, SOCKET, exit=(round(20 / 360, 4), 1), entry=(0.5, 0))
 
     content = ball(d, 1100, 210, "")
     d.text(1120, 190, 140, 40, "Repository<br/>Content Service", size=13, bold=True)
-    d.edge(github, content, LINE, exit=(round(220 / 460, 4), 1), entry=(0.5, 0))
+    d.edge(github, content, LINE, exit=(round(120 / 360, 4), 1), entry=(0.5, 0))
     d.edge(intake, content, SOCKET, exit=(round(160 / 220, 4), 0), entry=(0.5, 1))
 
     status = ball(d, 1300, 605, "")
     d.text(1320, 585, 160, 40, "Deployment<br/>Status Service", size=13, bold=True)
-    d.edge(github, status, LINE, exit=(round(420 / 460, 4), 1), entry=(0.5, 0))
+    d.edge(github, status, LINE, exit=(round(320 / 360, 4), 1), entry=(0.5, 0))
     d.edge(sched, status, SOCKET, exit=(1, 0.5), entry=(0, 0.5))
 
     reg = ball(d, 1250, 690, "")
@@ -263,6 +267,8 @@ def deployment():
     postgres = node(d, 40, 800, 300, 150, "device", "PostgreSQL", "PostgreSQL 18 · :5432")
     subsystem(d, 60, 880, 260, 55, "simple-cd Database", size=14)
 
+    devbox = node(d, 40, 40, 180, 170, "device", "Developer Machine", "Claude Code · MCP", fill=EXTERNAL_FILL)
+    component(d, 55, 120, 150, 70, "Coding Agent", stereotype="subsystem", external=True)
     runner = node(d, 240, 40, 300, 170, "executionEnvironment", "GitHub Actions Runner", "GitHub Actions",
                   fill=EXTERNAL_FILL)
     subsystem(d, 260, 120, 260, 70, "cd-publish Action", size=14)
@@ -283,7 +289,13 @@ def deployment():
     app_box, job_box = (480, 430, 330, 210), (850, 430, 330, 210)
     # browser and identity provider
     d.edge(browser, app, LINE, exit=(1, round(130 / 160, 4)), entry=(0, frac(app_box, 460)))
-    d.text(342, 412, 98, 44, "<b>Delivery<br/>Service</b><br/>HTTPS :443", align="center", size=11)
+    d.text(342, 464, 98, 44, "<b>Delivery<br/>Service</b><br/>HTTPS :443", align="center", size=11)
+    # the coding agent joins the browser's paths: same services, same ports
+    d.edge(devbox, app, LINE, exit=(0.5, 1), entry=(0, frac(app_box, 460)),
+           points=[(130, 260), (390, 260), (390, 460)])
+    d.edge(devbox, keycloak, LINE, exit=(0, round(85 / 170, 4)), entry=(0, round(40 / 150, 4)),
+           points=[(20, 125), (20, 620)])
+    d.text(26, 224, 100, 60, "<b>Authentication<br/>Service</b><br/>HTTPS · OIDC", size=11)
     d.edge(browser, keycloak, LINE, exit=(0.5, 1), entry=(0.5, 0))
     d.text(198, 506, 140, 60, "<b>Authentication<br/>Service</b><br/>HTTPS · OIDC", size=11)
     d.edge(app, keycloak, LINE, exit=(0, frac(app_box, 610)), entry=(1, round(30 / 150, 4)))
@@ -327,7 +339,7 @@ def service_specs():
         "artifacts(project: String, source: Source [0..1], includeClosed: Boolean): ArtifactView [*]",
         "target(id: String): TargetView",
         "plan(target: String, artifact: Integer): DeployPlan",
-        "deploy(target: String, artifact: Integer, confirm: Boolean, override: Boolean): Deployment",
+        "deploy(target: String, artifact: Integer, digest: String, override: Boolean): Deployment",
         "releaseLock(target: String)",
         "setMaintenance(target: String, enabled: Boolean, reason: String)",
         "deployment(id: Integer): Deployment",
@@ -335,7 +347,7 @@ def service_specs():
         "tearDown(preview: Integer)",
         "auditLog(before: Integer [0..1]): AuditEntry [*]",
     ], [
-        ("DeployPlan", ["status: TargetStatus", "reasons: String [*]", "diff: String", "needsOverride: Boolean",
+        ("DeployPlan", ["status: TargetStatus", "reasons: String [*]", "diff: String", "digest: String", "needsOverride: Boolean",
                         "lockHolder: String [0..1]", "lockUntil: DateTime [0..1]", "permissions: Permissions"]),
         ("Permissions", ["deploy: Boolean", "override: Boolean", "maintenance: Boolean"]),
         ("LogEvent", ["kind: log | status | end", "data: String"]),
@@ -354,13 +366,14 @@ def service_specs():
         "deploy(user: User, request: DeployRequest): Deployment",
         "autoDeploy(artifact: Artifact)",
         "processWaitingPlaces()",
-        "releaseLock(user: User, target: Target)",
+        "releaseLock(user: User, target: Target, ownOnly: Boolean)",
         "setMaintenance(user: User, target: Target, enabled: Boolean, reason: String)",
         "tearDownPreview(user: User [0..1], preview: Preview)",
         "pullRequestClosed(project: Project, number: Integer)",
         "jobSpec(target: Target, artifact: Artifact [0..1], deployment: Deployment): JobSpec",
     ], [
-        ("DeployRequest", ["target: Target", "artifact: Artifact", "confirm: Boolean", "override: Boolean"]),
+        ("DeployRequest", ["target: Target", "artifact: Artifact", "digest: String [0..1]", "confirm: Boolean",
+                           "override: Boolean", "actorDetail: String [0..1]"]),
         ("JobSpec", ["kind: DeploymentKind", "targetKind: TargetKind", "secretPaths: String [*]",
                      "values: Map [0..1]", "composeFile: String [0..1]"]),
     ])

@@ -34,6 +34,7 @@ type Authenticator interface {
 	Callback(http.ResponseWriter, *http.Request)
 	Logout(http.ResponseWriter, *http.Request)
 	Middleware(http.Handler) http.Handler
+	BearerUser(ctx context.Context, token string) (core.User, error)
 }
 
 type Server struct {
@@ -48,7 +49,8 @@ type Server struct {
 	UI            fs.FS  // built UI; nil serves a placeholder
 	Events        *Hub   // change events for /api/events
 	ClientID      string // OIDC client that holds the roles, for /api/admin/roles
-	Issuer        string // OIDC issuer, for the link to the Keycloak admin console
+	Issuer        string // OIDC issuer, for the link to the Keycloak admin console and the MCP metadata
+	MCPClientID   string // Keycloak client of MCP clients; empty turns /mcp off
 }
 
 func (s *Server) Handler() http.Handler {
@@ -74,6 +76,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/admin/roles", s.admin(s.roles))
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeError(w, 404, "not_found", "not found") })
 	mux.Handle("/api/", noStore(s.csrf(s.Auth.Middleware(api))))
+	mux.Handle("/mcp", noStore(s.mcp(api)))
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource", s.protectedResource)
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", s.protectedResource)
 
 	mux.HandleFunc("GET /auth/login", s.Auth.Login)
 	mux.HandleFunc("GET /auth/callback", s.Auth.Callback)
@@ -408,7 +413,7 @@ func (s *Server) deploy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) releaseLock(w http.ResponseWriter, r *http.Request) {
-	if err := s.Core.ReleaseLock(r.Context(), auth.UserFrom(r.Context()), r.PathValue("id")); err != nil {
+	if err := s.Core.ReleaseLock(r.Context(), auth.UserFrom(r.Context()), r.PathValue("id"), false); err != nil {
 		fail(w, err)
 		return
 	}
