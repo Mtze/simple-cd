@@ -15,6 +15,7 @@ function plan(over: Partial<Plan> = {}): Plan {
     status: 'available',
     reasons: [],
     diff: '',
+    digest: 'd1',
     needsOverride: false,
     permissions: { deploy: true, override: false, maintenance: false },
     ...over,
@@ -60,7 +61,7 @@ describe('DeployDialog', () => {
 
     await waitFor(() => expect(window.location.pathname).toBe('/deployments/5'));
     const body = JSON.parse(String(fetch.mock.calls[1][1]!.body));
-    expect(body).toEqual({ artifactId: 12, confirm: true, override: false });
+    expect(body).toEqual({ artifactId: 12, digest: 'd1', override: false });
   });
 
   it('explains the lock and disables deploy without override permission', async () => {
@@ -91,13 +92,17 @@ describe('DeployDialog', () => {
     fireEvent.click(deploy);
 
     await waitFor(() => expect(window.location.pathname).toBe('/deployments/9'));
-    expect(JSON.parse(String(fetch.mock.calls[1][1]!.body))).toEqual({ artifactId: 12, confirm: false, override: true });
+    expect(JSON.parse(String(fetch.mock.calls[1][1]!.body))).toEqual({ artifactId: 12, digest: 'd1', override: true });
   });
 
-  it('shows the returned diff on 409 confirmation_required', async () => {
-    mockFetch({
+  it('shows the new diff on 409 plan_changed and deploys with the new digest', async () => {
+    let calls = 0;
+    const fetch = mockFetch({
       [PLAN]: () => json(200, plan()),
-      [DEPLOY]: () => json(409, { error: 'confirmation required', code: 'confirmation_required', diff: '@@ -1 +1 @@\n+debug: true' }),
+      [DEPLOY]: () =>
+        ++calls === 1
+          ? json(409, { error: 'plan changed', code: 'plan_changed', diff: '@@ -1 +1 @@\n+debug: true', digest: 'd2' })
+          : json(201, { id: 7 }),
     });
     open();
     const deploy = await deployButton();
@@ -105,10 +110,14 @@ describe('DeployDialog', () => {
     fireEvent.click(deploy);
 
     expect(await screen.findByText('+debug: true')).toBeTruthy();
-    expect(screen.getByRole('alert').textContent).toMatch(/configuration changed/i);
+    expect(screen.getByRole('alert').textContent).toMatch(/Someone deployed here/);
     expect(deploy.disabled).toBe(true);
     fireEvent.click(screen.getByLabelText('I reviewed the configuration change'));
     expect(deploy.disabled).toBe(false);
+    fireEvent.click(deploy);
+
+    await waitFor(() => expect(window.location.pathname).toBe('/deployments/7'));
+    expect(JSON.parse(String(fetch.mock.calls[2][1]!.body))).toEqual({ artifactId: 12, digest: 'd2', override: false });
   });
 
   it('shows a clear message on 409 slot_busy', async () => {

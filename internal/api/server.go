@@ -167,6 +167,7 @@ func fail(w http.ResponseWriter, err error) {
 	var nd *core.NotDeployableError
 	var le *core.LockedError
 	var ce *core.ConfirmationError
+	var pc *core.PlanChangedError
 	var ru *core.RegistryUnavailableError
 	switch {
 	case errors.As(err, &ru):
@@ -185,6 +186,8 @@ func fail(w http.ResponseWriter, err error) {
 		writeError(w, 409, "locked", err.Error(), "holder", le.Holder, "until", le.Until)
 	case errors.As(err, &ce):
 		writeError(w, 409, "confirmation_required", err.Error(), "diff", ce.Diff)
+	case errors.As(err, &pc):
+		writeError(w, 409, "plan_changed", err.Error(), "diff", pc.Diff, "digest", pc.Digest)
 	case errors.As(err, &nd):
 		writeError(w, 422, "not_deployable", "artifact is not deployable", "reasons", nd.Reasons)
 	default:

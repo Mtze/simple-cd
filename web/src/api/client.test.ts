@@ -29,13 +29,13 @@ describe('api client', () => {
       'GET /api/me': () => json(200, {}),
     });
 
-    await api.deploy('app-test', { artifactId: 12, confirm: true, override: false });
+    await api.deploy('app-test', { artifactId: 12, digest: 'd1', override: false });
     const init = fetch.mock.calls[0][1]!;
     const headers = init.headers as Record<string, string>;
     expect(headers['X-Requested-With']).toBe('simple-cd');
     expect(headers['Content-Type']).toBe('application/json');
     expect(init.credentials).toBe('same-origin');
-    expect(JSON.parse(String(init.body))).toEqual({ artifactId: 12, confirm: true, override: false });
+    expect(JSON.parse(String(init.body))).toEqual({ artifactId: 12, digest: 'd1', override: false });
 
     await api.me();
     const getHeaders = fetch.mock.calls[1][1]!.headers as Record<string, string>;
@@ -56,7 +56,7 @@ describe('api client', () => {
         json(409, { error: 'target is locked', code: 'locked', holder: 'bob', until: '2026-11-20T12:00:00Z' }),
     });
 
-    const err = await api.deploy('app-test', { artifactId: 1, confirm: false, override: false }).catch((e) => e);
+    const err = await api.deploy('app-test', { artifactId: 1, digest: 'd1', override: false }).catch((e) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect(err.status).toBe(409);
     expect(err.code).toBe('locked');

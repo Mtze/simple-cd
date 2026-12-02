@@ -41,7 +41,7 @@ checks and the GitHub webhook.
 | 403 | `forbidden` | missing permission |
 | 403 | `csrf` | missing `X-Requested-With` header or foreign `Origin` |
 | 404 | `not_found` | unknown project, target, artifact, deployment, preview or endpoint |
-| 409 | `confirmation_required`, `locked`, `maintenance`, `slot_busy`, `not_active` | see the endpoints |
+| 409 | `confirmation_required`, `plan_changed`, `locked`, `maintenance`, `slot_busy`, `not_active` | see the endpoints |
 | 422 | `not_deployable` | the artifact cannot go to the target, with `reasons` |
 | 500 | `internal` | unexpected error, details in the server log |
 | 502 | `registry_unavailable` | the registry check before a deploy could not run |
@@ -178,25 +178,29 @@ What the deploy dialog shows before confirming:
 
 ```json
 { "targetId": "app-test", "artifactId": 12, "slot": "", "status": "locked",
-  "reasons": [], "diff": "--- deployed\n+++ abc1234\n@@ ...", "needsOverride": true,
-  "lockHolder": "bob", "lockUntil": "...", "permissions": { ... } }
+  "reasons": [], "diff": "--- deployed\n+++ abc1234\n@@ ...", "digest": "3f2a9c0d81b7e645",
+  "needsOverride": true, "lockHolder": "bob", "lockUntil": "...", "permissions": { ... } }
 ```
 
 `diff` is empty when nothing but images changed, for the first deploy in the
 slot, or when `reasons` is not empty. `needsOverride` is true when someone else
-holds the lock. The plan changes nothing; `artifact` is required (`400`).
+holds the lock. `digest` names this plan (target, artifact, slot and diff); send
+it with the deploy. The plan changes nothing; `artifact` is required (`400`).
 
 ### `POST /api/targets/{id}/deployments`
 
-Body `{ "artifactId": 12, "confirm": true, "override": false }`.
-`confirm` says the user saw the diff, `override` takes over someone else's lock
-(maintainers and platform admins).
+Body `{ "artifactId": 12, "digest": "3f2a9c0d81b7e645", "override": false }`.
+`digest` comes from the plan: the deploy goes out only if the plan still holds,
+so a deploy in the same slot after the plan was made cannot slip through.
+Without `digest`, `confirm: true` says the user saw the diff instead.
+`override` takes over someone else's lock (maintainers and platform admins).
 
 - `201` with the `Deployment` (without `artifact`).
 - `403` `code: "forbidden"`.
 - `404` `code: "not_found"` for an unknown target or artifact.
 - `409` with one of:
-  - `code: "confirmation_required"`, `diff`
+  - `code: "confirmation_required"`, `diff` (no `digest` and no `confirm`, but the configuration changed)
+  - `code: "plan_changed"`, `diff`, `digest` (the `digest` no longer matches; review the new diff and send the new digest)
   - `code: "locked"`, `holder`, `until`
   - `code: "maintenance"`
   - `code: "slot_busy"`

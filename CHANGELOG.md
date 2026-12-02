@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Targets take an optional `url`; target cards and live previews (with `{pr}` filled in) get an **Open** button.
 - Admin > Roles lists every Keycloak client role the configuration uses and offers them as a Keycloak partial import file, with a link to the realm settings in the Keycloak admin console (`GET /api/admin/roles`).
 
+### Changed
+
+- The deploy plan carries a `digest`, and a deploy may send it instead of `confirm`. When someone deployed to the slot after the plan was made, the deploy fails with `409 plan_changed` and the new diff and digest. The deploy dialog uses it, so a confirmation always covers the diff the user saw.
+
 ## [0.1.0] - 2026-11-20
 
 ### Added

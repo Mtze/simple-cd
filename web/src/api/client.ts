@@ -75,7 +75,7 @@ export const api = {
   target: (id: string) => request<TargetDetail>('GET', `/api/targets/${seg(id)}`),
   plan: (targetId: string, artifactId: number) =>
     request<Plan>('GET', `/api/targets/${seg(targetId)}/plan?artifact=${artifactId}`),
-  deploy: (targetId: string, body: { artifactId: number; confirm: boolean; override: boolean }) =>
+  deploy: (targetId: string, body: { artifactId: number; digest: string; override: boolean }) =>
     request<Deployment>('POST', `/api/targets/${seg(targetId)}/deployments`, body),
   releaseLock: (targetId: string) => request<void>('POST', `/api/targets/${seg(targetId)}/lock/release`),
   setMaintenance: (targetId: string, enabled: boolean, reason: string) =>
