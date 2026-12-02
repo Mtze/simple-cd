@@ -25,6 +25,7 @@ This section is for the platform team that installs and runs simple-cd.
 2. Create the Kubernetes Secret and install the Helm chart.
 3. Prepare target clusters and VMs and store their credentials in Vault.
 4. Describe projects and targets in the [target configuration](configuration.md).
+5. Optional: turn on the MCP endpoint for [coding agents](agents.md).
 
 ## Onboarding a project
 
@@ -38,4 +39,5 @@ This section is for the platform team that installs and runs simple-cd.
 
 - [Operations](operations.md): backups, retention, config reload, upgrades, scaling, health checks, logs.
 - [Security model](security.md): trust boundaries and hardening.
+- [Coding agents (MCP)](agents.md): turn on the endpoint, keep agents off production, follow what they did.
 - [Environment variables](../reference/environment.md): every setting of the server and the executor.

@@ -45,7 +45,7 @@ MCP clients differ in how they confirm tool calls, and the server cannot see whe
   - A target with `mcp: false` in the configuration refuses all three tools; reading stays allowed.
 - State-changing tools carry `_meta["anthropic/requiresUserInteraction"]: true`, so Claude Code asks the human on every call, in every permission mode.
   Other clients confirm in their own way; the server relies only on its own checks.
-- Deployments started through MCP carry `actorDetail: "via MCP"`, which the UI and GitHub show next to the user.
+- Deployments started through MCP carry `actorDetail: "via MCP"`, which the UI shows next to the user.
   Every state-changing tool call also writes an audit event `mcp.call` with the tool name and arguments.
 - Deployment logs go to the agent like they go to the UI: whoever may read a log may hand it to an agent.
 - `SIMPLECD_MCP_CLIENT_ID` switches the endpoint on; empty means `/mcp` and the metadata answer `404`.

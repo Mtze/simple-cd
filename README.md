@@ -136,6 +136,23 @@ You need a Kubernetes cluster with a [Gateway API](https://gateway-api.sigs.k8s.
 
 The full guide with every value is [Installation](https://mtze.me/simple-cd/admin/installation.html); the setup order is in [Administrators](https://mtze.me/simple-cd/admin/).
 
+### Connect a coding agent
+
+simple-cd serves an MCP endpoint at `/mcp`, so Claude Code and other MCP clients can read builds, plans and logs and deploy after you confirm.
+Agents log in with their user's Keycloak account and never get more rights than that user.
+
+1. Create a public Keycloak client `simple-cd-mcp` with PKCE and the redirect URI `http://localhost:8976/callback`, see [Keycloak: MCP client](https://mtze.me/simple-cd/admin/keycloak.html#mcp-client-optional).
+2. Turn the endpoint on in `values.yaml` with `oidc: {mcpClientID: simple-cd-mcp}`. The local stack from `make run` has it on already.
+3. Connect Claude Code and log in to Keycloak in the browser:
+
+   ```sh
+   claude mcp add --transport http --client-id simple-cd-mcp --callback-port 8976 simple-cd https://cd.example.org/mcp
+   claude mcp login simple-cd
+   ```
+
+Set `mcp: false` on targets such as production to keep agents from changing them.
+Setup and troubleshooting are in [Coding agents](https://mtze.me/simple-cd/admin/agents.html), workflows in [Using a coding agent](https://mtze.me/simple-cd/users/agents.html), the tools in the [MCP reference](https://mtze.me/simple-cd/reference/mcp.html).
+
 ## Documentation
 
 | For | Start here |

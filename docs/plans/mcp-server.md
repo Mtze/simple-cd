@@ -15,6 +15,7 @@ Status: built and committed (2026-12-02).
 - The e2e test logs in through the Keycloak form with the authorization code flow and PKCE, like a real MCP client, so the realm needs no password grant and `dev/` and `e2e/` share one realm file.
 - Two stacked pull requests instead of read tools first and state-changing tools second: first the plan digest in core, API and UI (the step planned for afterwards), then the MCP endpoint with all tools, which builds on the digest.
 - `mcp.call` uses the tool name as the audit object.
+- On request, an admin page `docs/admin/agents.md` (setup, `mcp: false`, audit, troubleshooting), workflows and repository setup in `docs/users/agents.md`, and a short setup section in the README.
 - The component and deployment diagrams show the coding agent as an external user of the Delivery and Authentication Services; the deploy sequence diagram shows the digest.
 
 ## Verified

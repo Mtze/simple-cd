@@ -9,7 +9,7 @@ nav_order: 5
 
 Coding agents such as Claude Code use simple-cd through the [Model Context Protocol](https://modelcontextprotocol.io) (MCP).
 They see what the UI shows and can deploy, with a human confirming each change.
-How to connect a client is in [Using a coding agent](../users/agents.md); the Keycloak setup is in [Keycloak](../admin/keycloak.md#mcp-client-optional).
+How to connect a client and use it is in [Using a coding agent](../users/agents.md); how to turn the endpoint on is in [Coding agents (MCP)](../admin/agents.md).
 The decision is [ADR 0012](../adr/0012-mcp-endpoint-with-keycloak-bearer-tokens.md).
 
 1. TOC
