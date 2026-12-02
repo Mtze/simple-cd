@@ -1,6 +1,7 @@
 // Package auth implements the Keycloak login: OIDC authorization code flow
-// with PKCE, server-side sessions in Postgres and RP-initiated logout.
-// Roles come from the client roles in the ID token
+// with PKCE, server-side sessions in Postgres and RP-initiated logout, and
+// the bearer tokens of MCP clients.
+// Roles come from the client roles in the ID token or access token
 // (resource_access.<client>.roles).
 package auth
 
@@ -33,6 +34,7 @@ type Config struct {
 	ClientSecret string
 	BaseURL      string // public URL of simple-cd, e.g. https://cd.example.org
 	SessionTTL   time.Duration
+	MCPClientID  string // public client whose access tokens /mcp accepts; empty turns bearer tokens off
 }
 
 type Auth struct {
@@ -266,6 +268,34 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 	})
 }
 
+var errBearer = errors.New("invalid bearer token")
+
+// BearerUser checks an access token of the MCP client. The audience check
+// alone is not enough: the ID token of a browser login also has the server's
+// client as audience, so the token must be an access token (typ Bearer)
+// issued to the MCP client (azp).
+func (a *Auth) BearerUser(ctx context.Context, raw string) (core.User, error) {
+	if a.cfg.MCPClientID == "" {
+		return core.User{}, errBearer
+	}
+	tok, err := a.verifier.Verify(ctx, raw)
+	if err != nil {
+		return core.User{}, err
+	}
+	var claims Claims
+	if err := tok.Claims(&claims); err != nil {
+		return core.User{}, err
+	}
+	if claims.Type != "Bearer" || claims.AuthorizedParty != a.cfg.MCPClientID {
+		return core.User{}, errBearer
+	}
+	user := claims.User(a.cfg.ClientID)
+	if len(user.Roles) == 0 || slices.Contains(reservedNames, user.Username) {
+		return core.User{}, errBearer
+	}
+	return user, nil
+}
+
 func unauthenticated(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusUnauthorized)
@@ -282,9 +312,11 @@ func UserFrom(ctx context.Context) core.User {
 	return u
 }
 
-// Claims are the ID token claims we use.
+// Claims are the token claims we use.
 type Claims struct {
 	Subject           string `json:"sub"`
+	Type              string `json:"typ"` // Keycloak: "ID" or "Bearer"
+	AuthorizedParty   string `json:"azp"`
 	PreferredUsername string `json:"preferred_username"`
 	Name              string `json:"name"`
 	Email             string `json:"email"`

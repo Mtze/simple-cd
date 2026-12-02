@@ -14,6 +14,7 @@ vault:
   address: http://vault:8200
 oidc:
   issuer: http://keycloak:18081/realms/simple-cd
+  mcpClientID: simple-cd-mcp
 github:
   appID: "1"
   apiURL: http://fake-github:8080

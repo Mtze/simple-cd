@@ -34,6 +34,7 @@ spec:
             - {name: SIMPLECD_OIDC_CLIENT_ID, value: {{ .Values.oidc.clientID | quote }}}
             - {name: SIMPLECD_OIDC_CLIENT_SECRET_FILE, value: /secrets/oidc-client-secret}
             - {name: SIMPLECD_SESSION_TTL, value: {{ .Values.oidc.sessionTTL | quote }}}
+            - {name: SIMPLECD_MCP_CLIENT_ID, value: {{ .Values.oidc.mcpClientID | quote }}}
             - {name: SIMPLECD_GITHUB_APP_ID, value: {{ required "github.appID is required" .Values.github.appID | quote }}}
             - {name: SIMPLECD_GITHUB_API_URL, value: {{ .Values.github.apiURL | quote }}}
             - {name: SIMPLECD_GIT_SSH_HOST, value: {{ .Values.github.gitSSHHost | quote }}}

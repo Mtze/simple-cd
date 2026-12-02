@@ -90,7 +90,7 @@ type Deployment = {
   targetId: string;
   slot: string;                  // "" or the PR number for previews
   actor: string;                 // username, "auto-deploy" or "system"
-  actorDetail?: string;          // GitHub user who triggered an auto-deploy
+  actorDetail?: string;          // GitHub user who triggered an auto-deploy, or "via MCP"
   status: "pending" | "running" | "succeeded" | "failed" | "timed_out";
   error?: string;
   createdAt: string;
@@ -279,6 +279,11 @@ The Keycloak client roles the configuration uses: `platform-admin`, `viewer`, th
 - `POST /auth/logout` ends the session and returns `{ "logoutUrl": "..." }`, the
   Keycloak end-session URL the UI navigates to. It needs the
   `X-Requested-With: simple-cd` header like the API.
+
+### MCP
+
+- `POST /mcp` the [MCP endpoint](mcp.md) for coding agents, with Keycloak bearer tokens instead of the session cookie.
+- `GET /.well-known/oauth-protected-resource` (also with `/mcp` appended) the OAuth protected resource metadata (RFC 9728) that points MCP clients to Keycloak.
 
 ### Other
 

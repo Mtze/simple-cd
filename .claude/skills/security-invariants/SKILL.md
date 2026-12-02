@@ -44,6 +44,15 @@ Attacker model: a **developer** can push any branch of a project repository, run
 - [ ] The UI renders no HTML from data (`dangerouslySetInnerHTML` stays unused) and loads no inline scripts, so the strict CSP keeps working.
 - [ ] Body and download limits stay in place (API 64 KiB, webhooks 5 MiB, GitHub files 1 MiB, logs 2 MiB).
 
+## MCP endpoint
+
+- [ ] `/mcp` takes only `Authorization: Bearer`, never the session cookie, and answers `404` while `SIMPLECD_MCP_CLIENT_ID` is empty.
+- [ ] `BearerUser` checks signature, issuer, expiry and audience, and requires `azp` = the MCP client and `typ` = `Bearer`, so an ID token of the browser login is refused; the login refusals (no client role, reserved name) apply too.
+- [ ] A foreign `Origin` on `/mcp` gets `403`.
+- [ ] Read tools go through the API routes, so they see exactly what the UI sees; state-changing tools call `core` with the same role checks.
+- [ ] `deploy` needs a plan digest that still matches and the artifact's `sha` and `refName`; it never sends `override`. `release_lock` releases only the caller's own lock. `mcp: false` on a target refuses all three state-changing tools.
+- [ ] State-changing tools carry `anthropic/requiresUserInteraction`, set `actorDetail: "via MCP"` on deployments and write `mcp.call` to the audit log; no tool argument can set the actor.
+
 ## Supply chain
 
 - [ ] GitHub Actions are pinned to commit SHAs; inputs reach `run:` steps through environment variables.

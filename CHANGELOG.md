@@ -12,10 +12,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The artifact list shows each target as a small chip and has one **Deploy** menu per artifact instead of one button per target, so projects with many targets stay readable.
 - Targets take an optional `url`; target cards and live previews (with `{pr}` filled in) get an **Open** button.
 - Admin > Roles lists every Keycloak client role the configuration uses and offers them as a Keycloak partial import file, with a link to the realm settings in the Keycloak admin console (`GET /api/admin/roles`).
+- MCP endpoint `POST /mcp` for coding agents such as Claude Code ([ADR 0012](docs/adr/0012-mcp-endpoint-with-keycloak-bearer-tokens.md), `docs/reference/mcp.md`): tools to read projects, targets, artifacts, plans, deployments and logs, and to deploy, release one's own lock and switch maintenance. It speaks MCP revisions `2026-07-28` and `2025-11-25`. Agents log in as a second, public Keycloak client; turn it on with `SIMPLECD_MCP_CLIENT_ID` (chart: `oidc.mcpClientID`), see `docs/admin/agents.md`. The user docs describe workflows for deploying, debugging and comparing targets with an agent. The development realm has the client `simple-cd-mcp`.
+- Target field `mcp: false` keeps agents from deploying, releasing locks or switching maintenance on that target.
+- Deployments started by an agent show `via MCP` next to the user.
 
 ### Changed
 
 - The deploy plan carries a `digest`, and a deploy may send it instead of `confirm`. When someone deployed to the slot after the plan was made, the deploy fails with `409 plan_changed` and the new diff and digest. The deploy dialog uses it, so a confirmation always covers the diff the user saw.
+
+### Security
+
+- `/mcp` accepts only Keycloak access tokens whose `azp` is the MCP client and whose `typ` is `Bearer`, never the session cookie or an ID token. Agents deploy only the plan they showed (by digest and with the artifact's commit and ref), never take over someone else's lock and release only their own; Claude Code asks the user before every change.
 
 ## [0.1.0] - 2026-11-20
 

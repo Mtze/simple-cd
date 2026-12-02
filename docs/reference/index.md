@@ -13,3 +13,4 @@ has_children: true
 | [Target configuration](../admin/configuration.md) | projects and targets, every field with defaults and validation rules |
 | [Environment variables](environment.md) | every setting of the server and the executor |
 | [HTTP API](api.md) | the JSON API the UI uses, the log stream, login and webhook endpoints |
+| [MCP endpoint](mcp.md) | the tools coding agents use, login with Keycloak bearer tokens, protocol revisions |

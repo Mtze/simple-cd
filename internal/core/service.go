@@ -235,6 +235,8 @@ type DeployRequest struct {
 	// Digest of the plan the user reviewed; when set, it replaces Confirm and
 	// the deploy fails if the plan changed since.
 	Digest string `json:"digest"`
+	// ActorDetail says how the deploy was started; only the server sets it.
+	ActorDetail string `json:"-"`
 }
 
 // Deploy starts a manual deployment. The worker picks the pending row up.
@@ -302,7 +304,7 @@ func (s *Service) Deploy(ctx context.Context, u User, req DeployRequest) (*store
 			}
 		}
 		out, err = tx.InsertDeployment(ctx, &store.Deployment{
-			ArtifactID: &a.ID, TargetID: t.ID, Slot: Slot(t, a), Actor: u.Username, Snapshot: snap,
+			ArtifactID: &a.ID, TargetID: t.ID, Slot: Slot(t, a), Actor: u.Username, ActorDetail: req.ActorDetail, Snapshot: snap,
 		})
 		if err != nil {
 			return err
@@ -436,8 +438,9 @@ func (s *Service) ProcessQueue(ctx context.Context) error {
 }
 
 // ReleaseLock frees a lock early. The holder may always do it, others need
-// the override permission.
-func (s *Service) ReleaseLock(ctx context.Context, u User, targetID string) error {
+// the override permission. With ownOnly, only the caller's own lock goes,
+// even for maintainers: agents must not take locks from other people.
+func (s *Service) ReleaseLock(ctx context.Context, u User, targetID string, ownOnly bool) error {
 	_, t, err := s.target(targetID)
 	if err != nil {
 		return err
@@ -450,7 +453,7 @@ func (s *Service) ReleaseLock(ctx context.Context, u User, targetID string) erro
 		if !st.Locked(s.now()) {
 			return nil
 		}
-		if st.LockHolder != u.Username && !PermissionsFor(u, t).Override {
+		if st.LockHolder != u.Username && (ownOnly || !PermissionsFor(u, t).Override) {
 			return ErrForbidden
 		}
 		holder := st.LockHolder

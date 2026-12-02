@@ -92,6 +92,7 @@ type Target struct {
 	LockDuration *Duration   `yaml:"lockDuration"`
 	JobTimeout   *Duration   `yaml:"jobTimeout"`
 	AutoDeploy   *AutoDeploy `yaml:"autoDeploy"`
+	MCP          *bool       `yaml:"mcp"` // false refuses changes through MCP; nil means allowed
 
 	// helm
 	Cluster             string    `yaml:"cluster"`
@@ -433,6 +434,9 @@ func (t Target) AllowsAutoDeploy(source, branch string) bool {
 	}
 	return true
 }
+
+// AllowsMCP says whether MCP clients may change the target; reading is always allowed.
+func (t Target) AllowsMCP() bool { return t.MCP == nil || *t.MCP }
 
 func repoName(project string) string {
 	_, name, _ := strings.Cut(project, "/")

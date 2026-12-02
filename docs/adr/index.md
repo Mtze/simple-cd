@@ -23,5 +23,6 @@ The [design record](../design.md) (German) holds the discussion that led to them
 | [0009](0009-hand-placed-structural-diagrams.md) | Hand-placed draw.io diagrams for structural views | Accepted |
 | [0010](0010-gateway-api-httproute.md) | Gateway API HTTPRoute instead of Ingress | Accepted |
 | [0011](0011-live-updates-postgres-notify.md) | Live UI updates through Postgres NOTIFY and Server-Sent Events | Accepted |
+| [0012](0012-mcp-endpoint-with-keycloak-bearer-tokens.md) | MCP endpoint in the server with Keycloak bearer tokens | Accepted |
 
 New records use the next number and the same sections: Status, Date, Context, Decision, Consequences.

@@ -40,6 +40,7 @@ The pass-through variables for the executor (`VAULT_*`, `SIMPLECD_VAULT_*`) are 
 | `SIMPLECD_OIDC_ISSUER` | yes | | Keycloak realm URL |
 | `SIMPLECD_OIDC_CLIENT_ID` | yes | | Keycloak client ID; roles are read from `resource_access.<client id>.roles` |
 | `SIMPLECD_OIDC_CLIENT_SECRET` | yes | | Keycloak client secret |
+| `SIMPLECD_MCP_CLIENT_ID` | no | | public Keycloak client of MCP clients ([setup](../admin/keycloak.md#mcp-client-optional)); turns on the [MCP endpoint](mcp.md). Empty: `/mcp` answers `404` |
 | `SIMPLECD_GITHUB_APP_ID` | yes | | GitHub App ID (a number) |
 | `SIMPLECD_GITHUB_PRIVATE_KEY` | yes | | GitHub App private key, PEM (PKCS#1 or PKCS#8 RSA) |
 | `SIMPLECD_GITHUB_WEBHOOK_SECRET` | yes | | GitHub App webhook secret |

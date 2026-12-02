@@ -190,3 +190,20 @@ func TestPreviewURL(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestAllowsMCP(t *testing.T) {
+	c, err := Parse([]byte(`
+defaults: {registries: [ghcr.io/org/]}
+targets:
+  - {id: open, project: org/app, type: helm, cluster: "vault:c", namespace: a}
+  - {id: closed, project: org/app, type: helm, cluster: "vault:c", namespace: b, mcp: false}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	open, _ := c.Target("open")
+	closed, _ := c.Target("closed")
+	if !open.AllowsMCP() || closed.AllowsMCP() {
+		t.Fatalf("open %v, closed %v", open.AllowsMCP(), closed.AllowsMCP())
+	}
+}

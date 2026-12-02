@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +36,16 @@ type fakeAuth struct{}
 func (fakeAuth) Login(w http.ResponseWriter, r *http.Request)    { w.WriteHeader(302) }
 func (fakeAuth) Callback(w http.ResponseWriter, r *http.Request) { w.WriteHeader(302) }
 func (fakeAuth) Logout(w http.ResponseWriter, r *http.Request)   { w.Write([]byte(`{"logoutUrl":"/"}`)) }
+
+// BearerUser takes the user as JSON from the token.
+func (fakeAuth) BearerUser(_ context.Context, token string) (core.User, error) {
+	var u core.User
+	if err := json.Unmarshal([]byte(token), &u); err != nil || u.Username == "" {
+		return core.User{}, errors.New("bad token")
+	}
+	return u, nil
+}
+
 func (fakeAuth) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw := r.Header.Get("X-Test-User")
@@ -65,13 +76,17 @@ type env struct {
 	a   *store.Artifact
 }
 
-func setup(t *testing.T) *env {
-	cfg, err := config.Parse([]byte(`
+const testConfig = `
 defaults: {registries: [ghcr.io/org/]}
 targets:
   - {id: app-test, project: org/app, type: helm, lockable: true, cluster: "vault:c", namespace: app, url: "https://app-test.example.org"}
   - {id: app-prod, project: org/app, type: helm, role: deploy:app-prod, cluster: "vault:c", namespace: app}
-`))
+`
+
+func setup(t *testing.T) *env { return setupConfig(t, testConfig) }
+
+func setupConfig(t *testing.T, yaml string) *env {
+	cfg, err := config.Parse([]byte(yaml))
 	if err != nil {
 		t.Fatal(err)
 	}
