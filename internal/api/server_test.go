@@ -171,6 +171,7 @@ func TestMeAndProjectsPermissions(t *testing.T) {
 			ID          string
 			Status      string
 			Permissions core.Permissions
+			Access      core.Access
 		}
 	}
 	json.NewDecoder(resp.Body).Decode(&projects)
@@ -181,6 +182,9 @@ func TestMeAndProjectsPermissions(t *testing.T) {
 	perms := map[string]core.Permissions{}
 	for _, tv := range projects[0].Targets {
 		perms[tv.ID] = tv.Permissions
+		if tv.ID == "app-prod" && len(tv.Access.Deploy) != 3 {
+			t.Fatalf("access = %+v", tv.Access)
+		}
 	}
 	if !perms["app-test"].Deploy || perms["app-prod"].Deploy || perms["app-test"].Override {
 		t.Fatalf("permissions = %+v", perms)

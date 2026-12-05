@@ -6,7 +6,7 @@ nav_exclude: true
 # Plan: who may deploy to a target
 
 Implements [ADR 0013](../adr/0013-permissions-as-role-groups.md).
-Status: planned and grilled, nothing built yet (2026-12-02).
+Status: built on branch `target-access` (2026-12-05).
 Comes after the [role refresh](role-refresh.md), whose interval the Access section shows.
 
 ## Decisions

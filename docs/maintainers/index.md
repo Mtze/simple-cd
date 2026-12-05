@@ -38,6 +38,7 @@ Maintenance does not need the target role.
 
 Roles are Keycloak client roles, see [Keycloak setup](../admin/keycloak.md).
 simple-cd refreshes them from Keycloak every 5 minutes, so a role change takes effect within 5 minutes.
+**Access** on each target page shows the exact roles that grant deploy, lock takeover and maintenance there; the server checks the same role groups.
 
 ## Locks and takeover
 

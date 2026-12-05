@@ -6,7 +6,7 @@ nav_order: 13
 
 # 0013 Permissions as role groups for enforcement and display
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
 
 ## Context

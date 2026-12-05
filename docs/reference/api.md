@@ -29,8 +29,11 @@ checks and the GitHub webhook.
 - API responses carry `Cache-Control: no-store`.
 - Errors use `{"error": "<message>", "code": "<code>"}` plus extra fields
   described per endpoint.
-- Every response for a target includes `permissions`. The UI hides controls
-  the user cannot use; the server enforces the same rules.
+- Every response for a target includes `permissions` and `access`. The UI
+  hides controls the user cannot use; the server enforces the same rules.
+  `access` lists, per permission, the groups of Keycloak client roles that
+  grant it: a user holds the permission with every role of one group. The
+  server derives `permissions` from it.
 
 ## Error codes
 
@@ -51,6 +54,9 @@ checks and the GitHub webhook.
 ```ts
 type Permissions = { deploy: boolean; override: boolean; maintenance: boolean };
 
+// e.g. deploy: [["platform-admin"], ["project:org/app:developer", "deploy:app-prod"], ...]
+type Access = { deploy: string[][]; override: string[][]; maintenance: string[][] };
+
 type TargetStatus = "maintenance" | "deploying" | "locked" | "available";
 
 type Target = {
@@ -69,6 +75,7 @@ type Target = {
   current?: Deployed;            // last successful deploy (non-preview targets)
   active: Deployment[];          // pending or running
   permissions: Permissions;
+  access: Access;
 };
 
 type Deployed = {
