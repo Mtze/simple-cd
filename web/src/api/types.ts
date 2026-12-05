@@ -2,6 +2,9 @@
 
 export type Permissions = { deploy: boolean; override: boolean; maintenance: boolean };
 
+// Groups of Keycloak client roles per permission; one complete group grants it.
+export type Access = { deploy: string[][]; override: string[][]; maintenance: string[][] };
+
 export type TargetStatus = 'maintenance' | 'deploying' | 'locked' | 'available';
 export type Source = 'pr' | 'branch' | 'release';
 export type DeploymentStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'timed_out';
@@ -22,6 +25,7 @@ export type Target = {
   current?: Deployed;
   active: Deployment[];
   permissions: Permissions;
+  access: Access;
 };
 
 export type Deployed = {

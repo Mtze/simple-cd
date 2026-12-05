@@ -6,7 +6,9 @@ import { DeployDialog } from '../components/DeployDialog';
 import { CheckIcon, CrossIcon, ExternalIcon, WarningIcon } from '../components/icons';
 import { PreviewTable } from '../components/tables';
 import { TargetCard } from '../components/TargetCard';
+import { missingRoles } from '../lib/access';
 import { useDismiss } from '../lib/dismiss';
+import { useMe } from '../lib/me';
 import { navigate, useLocation } from '../lib/router';
 import { useApi } from '../lib/useApi';
 
@@ -134,8 +136,15 @@ function DeployMenu({ artifact: a, targets, onDeploy }: { artifact: Artifact; ta
   const menuId = useId();
   useDismiss(open, () => setOpen(false), root, button);
 
-  const allowed = targets.filter((t) => t.permissions.deploy);
-  if (allowed.length === 0) return null;
+  const roles = useMe().user.roles;
+  const entries = targets.flatMap((t) => {
+    if (t.permissions.deploy) return [{ t, reasons: reasonsFor(a, t) }];
+    // Lacking only the target's extra role: list it, so the user knows what to ask for.
+    // People without a project role (viewers) get no menu at all.
+    const missing = missingRoles(t.access.deploy, roles);
+    return missing.length > 0 && missing.every((r) => r === t.role) ? [{ t, reasons: [`needs ${missing.join(' + ')}`] }] : [];
+  });
+  if (entries.length === 0) return null;
   return (
     <div className="deploy-menu" ref={root}>
       <button
@@ -151,8 +160,7 @@ function DeployMenu({ artifact: a, targets, onDeploy }: { artifact: Artifact; ta
       </button>
       {open && (
         <div className="menu menu-list" id={menuId}>
-          {allowed.map((t) => {
-            const reasons = reasonsFor(a, t);
+          {entries.map(({ t, reasons }) => {
             return (
               <button
                 key={t.id}

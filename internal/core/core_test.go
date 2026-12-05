@@ -141,10 +141,36 @@ func TestPermissions(t *testing.T) {
 		{stranger, test, Permissions{}},
 		{admin, prod, Permissions{Deploy: true, Override: true, Maintenance: true}},
 		{User{Roles: []string{"project:other/app:maintainer"}}, test, Permissions{}},
+		{User{Roles: []string{"project:org/app:maintainer", "deploy:app-prod"}}, prod, Permissions{Deploy: true, Override: true, Maintenance: true}},
+		{User{Roles: []string{"deploy:app-prod"}}, prod, Permissions{}},
 	}
 	for i, c := range cases {
 		if got := PermissionsFor(c.u, c.t); got != c.want {
 			t.Errorf("case %d: got %+v want %+v", i, got, c.want)
+		}
+	}
+}
+
+func TestAccessFor(t *testing.T) {
+	join := func(groups [][]string) string {
+		var out []string
+		for _, g := range groups {
+			out = append(out, strings.Join(g, "+"))
+		}
+		return strings.Join(out, " | ")
+	}
+	open := AccessFor(config.Target{ID: "t", Project: "Org/App"})
+	if got := join(open.Deploy); got != "platform-admin | project:org/app:developer | project:org/app:maintainer" {
+		t.Errorf("deploy = %s", got)
+	}
+	prod := AccessFor(config.Target{ID: "p", Project: "org/app", Role: "deploy:p"})
+	for name, c := range map[string]struct{ got, want string }{
+		"deploy":      {join(prod.Deploy), "platform-admin | project:org/app:developer+deploy:p | project:org/app:maintainer+deploy:p"},
+		"override":    {join(prod.Override), "platform-admin | project:org/app:maintainer+deploy:p"},
+		"maintenance": {join(prod.Maintenance), "platform-admin | project:org/app:maintainer"},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s = %s", name, c.got)
 		}
 	}
 }

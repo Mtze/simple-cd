@@ -136,6 +136,7 @@ In the import dialog, tick **Client roles** and set **If a resource already exis
 The dialog defaults to **Fail import** and ignores the setting in the file, so with the default the import stops at the first role that exists.
 With **Skip**, existing roles and their assignments stay as they are, so import the file again after every new project or target role.
 Which users or groups get a role stays your decision in Keycloak; simple-cd does not expect one group per project.
+**Access** on each target page shows which of these roles grant deploy, lock takeover and maintenance on that target.
 
 To create roles from a script instead, this one creates the two roles of a project with `kcadm.sh` and optionally assigns them to groups:
 

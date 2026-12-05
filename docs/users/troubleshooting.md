@@ -66,7 +66,7 @@ A registry that is down at arrival does not mark the artifact; the check before 
 
 ## The deploy button is missing or disabled
 
-- No **Deploy** button, or a target missing from its menu: you lack the deploy permission. You need the developer or maintainer role of the project, plus the target's extra role if it sets one. A role change reaches simple-cd within 5 minutes; reload the page after that.
+- No **Deploy** button: you have no developer or maintainer role in the project. A target greyed out with `needs <role>`: the target sets an extra role you do not have. **Access** on the target page lists every role that grants deploy there. A role change reaches simple-cd within 5 minutes; reload the page after that.
 - Disabled: the artifact is not deployable to this target.
 
 ## The deploy is refused

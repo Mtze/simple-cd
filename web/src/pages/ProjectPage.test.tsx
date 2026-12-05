@@ -1,7 +1,7 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Artifact, Target } from '../api/types';
-import { json, makeTarget, mockFetch, renderWithMe } from '../test/helpers';
+import { ME, json, makeTarget, mockFetch, renderWithMe } from '../test/helpers';
 import { ArtifactRow, ProjectPage } from './ProjectPage';
 
 const yes = { deploy: true, override: false, maintenance: false };
@@ -60,6 +60,30 @@ describe('ArtifactRow', () => {
     renderWithMe(<ul><ArtifactRow artifact={artifact({ readiness: { 'app-prod': [] } })} targets={[targets[1]]} onDeploy={() => {}} /></ul>);
     expect(screen.queryByRole('button', { name: 'Deploy abcdef1' })).toBeNull();
     expect(screen.getByText('app-prod')).toBeTruthy();
+  });
+
+  describe('a target that needs an extra role', () => {
+    const prod = makeTarget({
+      id: 'app-prod', role: 'deploy:app-prod', permissions: no,
+      access: {
+        deploy: [['platform-admin'], ['project:org/app:developer', 'deploy:app-prod'], ['project:org/app:maintainer', 'deploy:app-prod']],
+        override: [['platform-admin'], ['project:org/app:maintainer', 'deploy:app-prod']],
+        maintenance: [['platform-admin'], ['project:org/app:maintainer']],
+      },
+    });
+    const row = <ul><ArtifactRow artifact={artifact({ readiness: { 'app-prod': [] } })} targets={[prod]} onDeploy={() => {}} /></ul>;
+
+    it('is listed disabled with the missing role for project members', () => {
+      renderWithMe(row);
+      openMenu();
+      expect((screen.getByRole('button', { name: 'Deploy to app-prod' }) as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByText('needs deploy:app-prod')).toBeTruthy();
+    });
+
+    it('gives viewers no deploy menu', () => {
+      renderWithMe(row, { ...ME, user: { ...ME.user, roles: ['viewer'] } });
+      expect(screen.queryByRole('button', { name: 'Deploy abcdef1' })).toBeNull();
+    });
   });
 
   it('marks the targets the artifact is deployed to', () => {

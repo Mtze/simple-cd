@@ -24,7 +24,7 @@ The [design record](../design.md) (German) holds the discussion that led to them
 | [0010](0010-gateway-api-httproute.md) | Gateway API HTTPRoute instead of Ingress | Accepted |
 | [0011](0011-live-updates-postgres-notify.md) | Live UI updates through Postgres NOTIFY and Server-Sent Events | Accepted |
 | [0012](0012-mcp-endpoint-with-keycloak-bearer-tokens.md) | MCP endpoint in the server with Keycloak bearer tokens | Accepted |
-| [0013](0013-permissions-as-role-groups.md) | Permissions as role groups for enforcement and display | Proposed |
+| [0013](0013-permissions-as-role-groups.md) | Permissions as role groups for enforcement and display | Accepted |
 | [0014](0014-role-refresh-with-refresh-token-cookie.md) | Fresh roles through a refresh token in a cookie | Accepted |
 
 New records use the next number and the same sections: Status, Date, Context, Decision, Consequences.
