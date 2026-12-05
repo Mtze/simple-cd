@@ -28,11 +28,15 @@ type fakeKeycloak struct {
 	challenge string
 	username  string
 	roles     []string
+	// refresh grant: the token it accepts (and rotates), a different subject, an outage
+	refresh string
+	sub     string
+	down    bool
 }
 
 func newKeycloak(t *testing.T) *fakeKeycloak {
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
-	k := &fakeKeycloak{key: key, username: "alice", roles: []string{"project:org/app:developer"}}
+	k := &fakeKeycloak{key: key, username: "alice", roles: []string{"project:org/app:developer"}, refresh: "rt-1", sub: "u-1"}
 	mux := http.NewServeMux()
 	k.Server = httptest.NewServer(mux)
 	t.Cleanup(k.Close)
@@ -52,16 +56,30 @@ func newKeycloak(t *testing.T) *fakeKeycloak {
 	})
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
-		sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
-		if r.Form.Get("code") != "good-code" || base64.RawURLEncoding.EncodeToString(sum[:]) != k.challenge {
-			http.Error(w, `{"error":"invalid_grant"}`, 400)
-			return
-		}
 		w.Header().Set("Content-Type", "application/json")
+		if r.Form.Get("grant_type") == "refresh_token" {
+			switch {
+			case k.down:
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			case r.Form.Get("refresh_token") != k.refresh:
+				w.WriteHeader(http.StatusBadRequest)
+				w.Write([]byte(`{"error":"invalid_grant"}`))
+				return
+			}
+			k.refresh += "+" // Keycloak may rotate refresh tokens
+		} else {
+			sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
+			if r.Form.Get("code") != "good-code" || base64.RawURLEncoding.EncodeToString(sum[:]) != k.challenge {
+				w.WriteHeader(http.StatusBadRequest)
+				w.Write([]byte(`{"error":"invalid_grant"}`))
+				return
+			}
+		}
 		json.NewEncoder(w).Encode(map[string]any{
-			"access_token": "at", "token_type": "Bearer", "expires_in": 300,
+			"access_token": "at", "token_type": "Bearer", "expires_in": 300, "refresh_token": k.refresh,
 			"id_token": k.sign(map[string]any{
-				"iss": k.URL, "aud": "simple-cd", "sub": "u-1", "exp": time.Now().Add(time.Hour).Unix(),
+				"iss": k.URL, "aud": "simple-cd", "sub": k.sub, "exp": time.Now().Add(time.Hour).Unix(),
 				"iat": time.Now().Unix(), "nonce": k.nonce, "preferred_username": k.username, "name": "Alice",
 				"email": "alice@example.org",
 				"resource_access": map[string]any{
@@ -155,6 +173,9 @@ func TestLoginFlow(t *testing.T) {
 	cookies := rec.Result().Cookies()
 	if cookies[0].Name != loginCookie.Name || cookies[0].MaxAge >= 0 {
 		t.Fatalf("login cookie not cleared: %+v", cookies[0])
+	}
+	if len(cookies) != 2 {
+		t.Fatalf("refresh cookie without role refresh: %+v", cookies)
 	}
 	cookie := cookies[1]
 	if cookie.Name != "__Host-simplecd_session" || !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteLaxMode {
@@ -279,5 +300,92 @@ func TestBearerUser(t *testing.T) {
 	off, _ := New(context.Background(), Config{Issuer: kc.URL, ClientID: "simple-cd", BaseURL: "http://localhost:8080"}, nil)
 	if _, err := off.BearerUser(context.Background(), token(nil)); err == nil {
 		t.Error("accepted without an MCP client")
+	}
+}
+
+func TestRoleRefresh(t *testing.T) {
+	kc := newKeycloak(t)
+	s := storetest.New(t)
+	a, err := New(context.Background(), Config{Issuer: kc.URL, ClientID: "simple-cd", ClientSecret: "x", BaseURL: "https://cd.example.org", RoleRefresh: time.Hour}, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := func() []*http.Cookie {
+		t.Helper()
+		kc.refresh, kc.sub, kc.down, kc.roles = "rt-1", "u-1", false, []string{"project:org/app:developer"}
+		c, q := startLogin(t, a, kc, "/auth/login")
+		rec := callback(a, q.Get("state"), c)
+		if rec.Code != http.StatusFound {
+			t.Fatalf("login: %d", rec.Code)
+		}
+		return rec.Result().Cookies()[1:]
+	}
+	var roles string
+	h := a.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		roles = strings.Join(UserFrom(r.Context()).Roles, ",")
+	}))
+	me := func(cookies ...*http.Cookie) *httptest.ResponseRecorder {
+		roles = ""
+		req := httptest.NewRequest("GET", "/api/me", nil)
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	const dev, both = "project:org/app:developer", "project:org/app:developer,project:org/app:maintainer"
+
+	cookies := login()
+	rc := cookies[1]
+	if rc.Name != "__Host-simplecd_refresh" || rc.Value != "rt-1" || !rc.HttpOnly || !rc.Secure || rc.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("refresh cookie = %+v", rc)
+	}
+
+	// Before the interval the session keeps its roles.
+	kc.roles = strings.Split(both, ",")
+	if me(cookies...); roles != dev {
+		t.Fatalf("refreshed too early: %q", roles)
+	}
+
+	// When due, the roles come from Keycloak, the change is audited and the rotated token stored.
+	a.cfg.RoleRefresh = time.Nanosecond
+	rec := me(cookies...)
+	if roles != both {
+		t.Fatalf("roles after refresh = %q", roles)
+	}
+	if c := rec.Result().Cookies(); len(c) != 1 || c[0].Value != "rt-1+" {
+		t.Fatalf("rotated refresh cookie = %+v", c)
+	}
+	ev, _ := s.AuditEvents(context.Background(), 0, 10)
+	if len(ev) == 0 || ev[0].Action != "auth.roles" {
+		t.Fatalf("no auth.roles event: %+v", ev)
+	}
+	cookies[1].Value = "rt-1+"
+
+	// A Keycloak outage keeps the roles.
+	kc.down = true
+	if rec := me(cookies...); rec.Code != http.StatusOK || roles != both {
+		t.Fatalf("outage: %d %q", rec.Code, roles)
+	}
+
+	// These end the session.
+	for name, set := range map[string]func([]*http.Cookie) []*http.Cookie{
+		"rejected refresh token": func(c []*http.Cookie) []*http.Cookie { kc.refresh = "revoked"; return c },
+		"missing refresh cookie": func(c []*http.Cookie) []*http.Cookie { return c[:1] },
+		"other subject":          func(c []*http.Cookie) []*http.Cookie { kc.sub = "u-2"; return c },
+		"no role left":           func(c []*http.Cookie) []*http.Cookie { kc.roles = []string{}; return c },
+	} {
+		a.cfg.RoleRefresh = time.Hour
+		c := set(login())
+		a.cfg.RoleRefresh = time.Nanosecond
+		if rec := me(c...); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s: %d", name, rec.Code)
+			continue
+		}
+		a.cfg.RoleRefresh = time.Hour
+		if rec := me(c...); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s: session still valid", name)
+		}
 	}
 }

@@ -15,13 +15,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - MCP endpoint `POST /mcp` for coding agents such as Claude Code ([ADR 0012](docs/adr/0012-mcp-endpoint-with-keycloak-bearer-tokens.md), `docs/reference/mcp.md`): tools to read projects, targets, artifacts, plans, deployments and logs, and to deploy, release one's own lock and switch maintenance. It speaks MCP revisions `2026-07-28` and `2025-11-25`. Agents log in as a second, public Keycloak client; turn it on with `SIMPLECD_MCP_CLIENT_ID` (chart: `oidc.mcpClientID`), see `docs/admin/agents.md`. The user docs describe workflows for deploying, debugging and comparing targets with an agent. The development realm has the client `simple-cd-mcp`.
 - Target field `mcp: false` keeps agents from deploying, releasing locks or switching maintenance on that target.
 - Deployments started by an agent show `via MCP` next to the user.
+- Role changes in Keycloak reach logged-in users within 5 minutes: the server refreshes the roles of a session with Keycloak's refresh token ([ADR 0014](docs/adr/0014-role-refresh-with-refresh-token-cookie.md)). Set the interval with `SIMPLECD_ROLE_REFRESH` (chart: `oidc.roleRefresh`), `0` turns it off. Role changes appear in the audit log as `auth.roles`.
 
 ### Changed
 
 - The deploy plan carries a `digest`, and a deploy may send it instead of `confirm`. When someone deployed to the slot after the plan was made, the deploy fails with `409 plan_changed` and the new diff and digest. The deploy dialog uses it, so a confirmation always covers the diff the user saw.
+- simple-cd sessions end with the Keycloak SSO session: after a break longer than Keycloak's SSO Session Idle (30 minutes by default) users log in again. Sessions from before the upgrade end once at their first role refresh.
 
 ### Security
 
+- A user disabled in Keycloak loses access within 5 minutes instead of when the session expires. The refresh token lives only in an `HttpOnly` cookie, never in the database.
 - `/mcp` accepts only Keycloak access tokens whose `azp` is the MCP client and whose `typ` is `Bearer`, never the session cookie or an ID token. Agents deploy only the plan they showed (by digest and with the artifact's commit and ref), never take over someone else's lock and release only their own; Claude Code asks the user before every change.
 
 ## [0.1.0] - 2026-11-20

@@ -34,19 +34,21 @@ type Config struct {
 	ClientSecret string
 	BaseURL      string // public URL of simple-cd, e.g. https://cd.example.org
 	SessionTTL   time.Duration
-	MCPClientID  string // public client whose access tokens /mcp accepts; empty turns bearer tokens off
+	RoleRefresh  time.Duration // how old the roles of a session may get; 0 reads them at login only
+	MCPClientID  string        // public client whose access tokens /mcp accepts; empty turns bearer tokens off
 }
 
 type Auth struct {
-	cfg       Config
-	store     *store.Store
-	provider  *oidc.Provider
-	verifier  *oidc.IDTokenVerifier
-	oauth     oauth2.Config
-	endURL    string
-	secure    bool
-	cookieKey string
-	loginKey  string
+	cfg        Config
+	store      *store.Store
+	provider   *oidc.Provider
+	verifier   *oidc.IDTokenVerifier
+	oauth      oauth2.Config
+	endURL     string
+	secure     bool
+	cookieKey  string
+	loginKey   string
+	refreshKey string
 }
 
 // New discovers the provider. It fails fast when Keycloak is unreachable,
@@ -66,10 +68,10 @@ func New(ctx context.Context, cfg Config, s *store.Store) (*Auth, error) {
 		cfg.SessionTTL = 4 * time.Hour
 	}
 	secure := strings.HasPrefix(cfg.BaseURL, "https://")
-	name, login := "simplecd_session", "simplecd_login"
+	name, login, refresh := "simplecd_session", "simplecd_login", "simplecd_refresh"
 	if secure {
 		// only sent over https, host-only, path /
-		name, login = "__Host-"+name, "__Host-"+login
+		name, login, refresh = "__Host-"+name, "__Host-"+login, "__Host-"+refresh
 	}
 	return &Auth{
 		cfg: cfg, store: s, provider: provider,
@@ -79,7 +81,7 @@ func New(ctx context.Context, cfg Config, s *store.Store) (*Auth, error) {
 			RedirectURL: strings.TrimSuffix(cfg.BaseURL, "/") + "/auth/callback",
 			Scopes:      []string{oidc.ScopeOpenID, "profile", "email"},
 		},
-		endURL: meta.EndSession, secure: secure, cookieKey: name, loginKey: login,
+		endURL: meta.EndSession, secure: secure, cookieKey: name, loginKey: login, refreshKey: refresh,
 	}, nil
 }
 
@@ -210,6 +212,13 @@ func (a *Auth) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	a.store.Audit(ctx, user.Username, "auth.login", "", map[string]any{"roles": user.Roles})
 	http.SetCookie(w, a.cookie(id, int(a.cfg.SessionTTL.Seconds())))
+	if a.cfg.RoleRefresh > 0 {
+		if tok.RefreshToken == "" {
+			slog.Warn("Keycloak sent no refresh token, the session ends at its first role refresh", "user", user.Username)
+		} else {
+			http.SetCookie(w, a.refreshCookie(tok.RefreshToken, int(a.cfg.SessionTTL.Seconds())))
+		}
+	}
 	http.Redirect(w, r, req.Return, http.StatusFound)
 }
 
@@ -218,6 +227,14 @@ func (a *Auth) cookie(value string, maxAge int) *http.Cookie {
 		Name: a.cookieKey, Value: value, Path: "/", MaxAge: maxAge,
 		HttpOnly: true, Secure: a.secure, SameSite: http.SameSiteLaxMode,
 	}
+}
+
+// refreshCookie holds the Keycloak refresh token. It lives only in the
+// browser: the server never stores it, so a database leak yields none.
+func (a *Auth) refreshCookie(value string, maxAge int) *http.Cookie {
+	c := a.cookie(value, maxAge)
+	c.Name = a.refreshKey
+	return c
 }
 
 // Logout deletes the session and returns the Keycloak end-session URL.
@@ -231,6 +248,7 @@ func (a *Auth) Logout(w http.ResponseWriter, r *http.Request) {
 		a.store.DeleteSession(r.Context(), hashID(c.Value))
 	}
 	http.SetCookie(w, a.cookie("", -1))
+	http.SetCookie(w, a.refreshCookie("", -1))
 	logout := strings.TrimSuffix(a.cfg.BaseURL, "/") + "/"
 	if a.endURL != "" {
 		q := url.Values{"client_id": {a.cfg.ClientID}, "post_logout_redirect_uri": {logout}}
@@ -263,9 +281,77 @@ func (a *Auth) Middleware(next http.Handler) http.Handler {
 			http.Error(w, "session lookup failed", http.StatusInternalServerError)
 			return
 		}
+		if a.cfg.RoleRefresh > 0 && time.Since(s.RolesCheckedAt) > a.cfg.RoleRefresh && !a.refresh(w, r, s) {
+			unauthenticated(w)
+			return
+		}
 		u := core.User{Username: s.Username, Name: s.Name, Email: s.Email, Roles: s.Roles}
 		next.ServeHTTP(w, r.WithContext(WithUser(r.Context(), u)))
 	})
+}
+
+// refresh renews the roles of a due session with the refresh token, so role
+// changes and disabled users in Keycloak take effect within RoleRefresh.
+// It updates s and returns false when the session has ended.
+func (a *Auth) refresh(w http.ResponseWriter, r *http.Request, s *store.Session) bool {
+	ctx := r.Context()
+	if won, err := a.store.ClaimRoleRefresh(ctx, s.IDHash, s.RolesCheckedAt); err != nil || !won {
+		return true // another request refreshes this session
+	}
+	end := func(reason string) bool {
+		slog.Info("session ended at role refresh", "user", s.Username, "reason", reason)
+		a.store.DeleteSession(ctx, s.IDHash)
+		http.SetCookie(w, a.cookie("", -1))
+		http.SetCookie(w, a.refreshCookie("", -1))
+		return false
+	}
+	// Without the cookie a disabled user could keep an old session alive.
+	c, err := r.Cookie(a.refreshKey)
+	if err != nil || c.Value == "" {
+		return end("no refresh token")
+	}
+	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tok, err := a.oauth.TokenSource(rctx, &oauth2.Token{RefreshToken: c.Value}).Token()
+	var re *oauth2.RetrieveError
+	if errors.As(err, &re) && re.ErrorCode == "invalid_grant" {
+		return end("refresh token rejected")
+	}
+	// A Keycloak outage must not lock everyone out; the session TTL still applies.
+	keep := func(err error) bool {
+		slog.Warn("role refresh failed, keeping the roles", "user", s.Username, "err", err)
+		return true
+	}
+	if err != nil {
+		return keep(err)
+	}
+	rawID, _ := tok.Extra("id_token").(string)
+	idTok, err := a.verifier.Verify(rctx, rawID)
+	if err != nil {
+		return keep(err)
+	}
+	var claims Claims
+	if err := idTok.Claims(&claims); err != nil {
+		return keep(err)
+	}
+	if idTok.Subject != s.Subject {
+		return end("other subject")
+	}
+	user := claims.User(a.cfg.ClientID)
+	if len(user.Roles) == 0 {
+		return end("no role")
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(s.Roles)), slices.Sorted(slices.Values(user.Roles))) {
+		a.store.Audit(ctx, s.Username, "auth.roles", "", map[string]any{"old": s.Roles, "new": user.Roles})
+	}
+	if err := a.store.UpdateSessionUser(ctx, s.IDHash, user.Name, user.Email, user.Roles); err != nil {
+		slog.Error("store refreshed roles", "err", err)
+	}
+	s.Name, s.Email, s.Roles = user.Name, user.Email, user.Roles
+	if tok.RefreshToken != "" && tok.RefreshToken != c.Value {
+		http.SetCookie(w, a.refreshCookie(tok.RefreshToken, int(time.Until(s.ExpiresAt).Seconds())))
+	}
+	return true
 }
 
 var errBearer = errors.New("invalid bearer token")

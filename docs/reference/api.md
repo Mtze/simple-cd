@@ -138,9 +138,11 @@ type User = { username: string; name: string; email: string; roles: string[] };
 
 ```json
 { "user": { "username": "alice", "name": "Alice", "email": "a@x", "roles": ["project:org/app:developer"] },
-  "isAdmin": false,
+  "isAdmin": false, "roleRefreshSeconds": 300,
   "configError": "only for platform admins, when the last config reload failed" }
 ```
+
+`roleRefreshSeconds` says how fast role changes in Keycloak reach the session; `0` means at the next login.
 
 ### `GET /api/projects`
 

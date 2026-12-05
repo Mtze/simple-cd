@@ -94,7 +94,7 @@ export type Preview = {
 
 export type User = { username: string; name: string; email: string; roles: string[] };
 
-export type Me = { user: User; isAdmin: boolean; configError?: string };
+export type Me = { user: User; isAdmin: boolean; roleRefreshSeconds: number; configError?: string };
 
 export type ProjectSummary = { name: string; role: string; targets: Target[]; livePreviews: number };
 export type Project = { name: string; role: string; targets: Target[]; previews: Preview[] };

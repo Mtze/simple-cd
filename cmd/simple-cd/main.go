@@ -134,10 +134,14 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	roleRefresh, err := config.ParseDuration(env("SIMPLECD_ROLE_REFRESH", "5m"))
+	if err != nil {
+		return err
+	}
 	authn, err := auth.New(ctx, auth.Config{
 		Issuer: env("SIMPLECD_OIDC_ISSUER", ""), ClientID: env("SIMPLECD_OIDC_CLIENT_ID", ""),
 		ClientSecret: env("SIMPLECD_OIDC_CLIENT_SECRET", ""), BaseURL: baseURL, SessionTTL: sessionTTL,
-		MCPClientID: env("SIMPLECD_MCP_CLIENT_ID", ""),
+		MCPClientID: env("SIMPLECD_MCP_CLIENT_ID", ""), RoleRefresh: roleRefresh,
 	}, st)
 	if err != nil {
 		return err
@@ -191,7 +195,7 @@ func serve() error {
 	srv := &api.Server{
 		Store: st, Config: cfg, Core: svc, Auth: authn, Runner: run, BaseURL: baseURL, Events: events,
 		ClientID: env("SIMPLECD_OIDC_CLIENT_ID", ""), Issuer: env("SIMPLECD_OIDC_ISSUER", ""),
-		MCPClientID:   env("SIMPLECD_MCP_CLIENT_ID", ""),
+		MCPClientID: env("SIMPLECD_MCP_CLIENT_ID", ""), RoleRefresh: roleRefresh,
 		WebhookSecret: []byte(env("SIMPLECD_GITHUB_WEBHOOK_SECRET", "")), UI: web.Dist(),
 		Ingest: &ingest.Ingester{Config: cfg, Store: st, Core: svc, Registry: checker,
 			GitHub: func(id int64) ingest.RepoAPI { return app.Client(id) }},
