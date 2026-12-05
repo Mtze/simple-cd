@@ -39,6 +39,15 @@ Maintenance does not need the target role.
 Roles are Keycloak client roles, see [Keycloak setup](../admin/keycloak.md).
 simple-cd reads them at login, so a role change takes effect at the next login.
 
+Coding agents use the same roles through the [MCP endpoint](../reference/mcp.md), with fewer rights:
+
+- An agent never takes over or releases someone else's lock, also not for maintainers and platform admins. It releases only its user's own lock.
+- It deploys only a plan it fetched before, named by its digest, together with the artifact's commit and ref.
+- On a target with `mcp: false` it cannot deploy, release locks or switch maintenance.
+- It cannot tear down or forget previews and has no admin functions.
+
+An agent's roles come from its access token, so a role change reaches it after at most the token's lifespan instead of at the next login.
+
 ## Locks and takeover
 
 A lockable target is locked by the person who deployed last, for the target's lock duration.
