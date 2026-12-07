@@ -168,4 +168,4 @@ Helm and Compose targets set either `agent` or `push: true`; neither is a valida
 2. Answered: the prompt-dev VM and the AET cluster both reach Vault, so target agents work on both.
 3. Answered: both. Terraform modules are the setup path; the CLI stays for secret values and AppRole secret-ids.
 4. Answered: simple-cd uses `secret/simple-cd/` in the existing KV mount. Mount and prefix stay variables for other installations.
-5. Answered from the Kubernetes auth plugin's source: `bound_service_account_names=*` with a fixed namespace is valid, and the alias always carries `service_account_name`. Still to check on our Vault: that it reaches the TokenReview API of the cluster that runs simple-cd.
+5. Answered from the Kubernetes auth plugin's source: `bound_service_account_names=*` with a fixed namespace is valid, and the alias always carries `service_account_name`. Checked with a Vault outside the student cluster: it reaches the TokenReview API with the `vault.tokenReview` binding (docs/plans/target-agent.md, verification). Still to check on our Vault in the rollout: that its network reaches that API.

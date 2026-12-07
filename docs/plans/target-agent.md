@@ -413,7 +413,8 @@ Before building, check on the real tools: the pinned `helm` and `kubectl` fall b
 - A hand-changed image in the target namespace showed up as drift on the target.
 - A Compose target agent, started with `docker run` and AppRole like the Ansible role starts it, deployed a Compose project through the policy check and reported its container. The kind end-to-end test now runs this in CI, against a Docker-in-Docker daemon on the kind network.
 - The kind end-to-end test starts the server with its secrets from Vault, and Vault reviews logins as a Vault outside the cluster would. Without the chart's `vault.tokenReview` binding the server refuses to start with `403 permission denied` from Vault.
-- Rerun in the student cluster after the server moved its secrets to Vault: the server read them from the cluster's own test Vault, the push target, the Helm target agent, MCP and the preview passed, and a hand-changed image showed up as drift. The Compose target agent and the `vault.tokenReview` binding ran in kind only, since the shared cluster takes only objects with the test prefix.
+- Rerun in the student cluster after the server moved its secrets to Vault: the server read them from the cluster's own test Vault, the push target, the Helm target agent, MCP and the preview passed, and a hand-changed image showed up as drift. The Compose target agent ran in kind only, since the shared cluster takes only objects with the test prefix.
+- Token review against a real cluster: a Vault outside the student cluster, set up with `deploy/terraform/vault` and the cluster's CA, refused a service account token of the student cluster with `permission denied`; with the binding that `vault.tokenReview` renders, the login worked and `sys/capabilities-self` showed `deny` on `targets/x` and `read` on `server`.
 
 Fixes the cluster tests found:
 
