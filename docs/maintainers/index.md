@@ -37,7 +37,7 @@ Without it they cannot deploy to the target, take over its lock or tear down its
 Maintenance does not need the target role.
 
 Roles are Keycloak client roles, see [Keycloak setup](../admin/keycloak.md).
-simple-cd reads them at login, so a role change takes effect at the next login.
+simple-cd refreshes them from Keycloak every 5 minutes, so a role change takes effect within 5 minutes.
 
 Coding agents use the same roles through the [MCP endpoint](../reference/mcp.md), with fewer rights:
 

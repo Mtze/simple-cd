@@ -96,7 +96,7 @@ func setupConfig(t *testing.T, yaml string) *env {
 	s := &Server{
 		Store: st, Config: holder, Core: svc, Auth: fakeAuth{}, WebhookSecret: []byte("hook"),
 		BaseURL: "https://cd.example.org", Events: &Hub{}, ClientID: "simple-cd",
-		Issuer: "https://kc.example.org/realms/main",
+		Issuer: "https://kc.example.org/realms/main", RoleRefresh: 5 * time.Minute,
 		Ingest: &ingest.Ingester{Config: holder, Store: st, Core: svc},
 		UI:     fstest.MapFS{"index.html": {Data: []byte("<html>app</html>")}, "assets/app.js": {Data: []byte("js")}},
 	}
@@ -156,7 +156,7 @@ func TestUnauthenticatedAndSecurityHeaders(t *testing.T) {
 func TestMeAndProjectsPermissions(t *testing.T) {
 	e := setup(t)
 	_, me := e.do(t, &admin, "GET", "/api/me", nil)
-	if me["isAdmin"] != true {
+	if me["isAdmin"] != true || me["roleRefreshSeconds"] != 300.0 {
 		t.Fatalf("me = %v", me)
 	}
 

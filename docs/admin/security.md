@@ -83,6 +83,8 @@ Pull request titles and logs that reach an agent can carry prompt injection; the
 - Sessions live in Postgres, stored under the SHA-256 hash of the cookie value; a database leak does not reveal usable cookies. They expire after `SIMPLECD_SESSION_TTL` (default 4 hours).
 - The session cookie is `HttpOnly`, `SameSite=Lax` and, with an `https://` base URL, `Secure` with the `__Host-` prefix.
 - Logout deletes the session and ends the Keycloak session (RP-initiated logout).
+- The Keycloak refresh token lives only in a second cookie, `simplecd_refresh`, with the same attributes; the server never stores it. Using it needs that cookie and the client secret.
+- Every `SIMPLECD_ROLE_REFRESH` (default 5 minutes) the server refreshes the roles of a session with it. When Keycloak rejects the refresh, the cookie is missing, the subject differs or no client role is left, the session ends. When Keycloak is unreachable, the session keeps its roles until the next try.
 - Log streams normalize carriage returns, so log output cannot forge stream events.
 - **CSRF:** every `POST`, `PUT` and `DELETE` needs the header `X-Requested-With: simple-cd`, which browsers cannot send cross-site without CORS (simple-cd never allows CORS), and a present `Origin` header must match the base URL.
 - **Security headers:** a strict Content Security Policy (`default-src 'self'`, no inline scripts, `frame-ancestors 'none'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin`, a restrictive `Permissions-Policy`, and HSTS with an `https://` base URL.
@@ -118,7 +120,7 @@ The server's own service account may only manage Jobs and read pods and logs in 
 
 - One Vault role for all executor Jobs: every Job can read every secret below `secret/cd/`.
   With Ansible `source: repo` the playbook comes from the application repository and runs inside that Job, so everyone who can get a commit deployed to such a target can read all deployment secrets. Use an external Git source that only operators can push to unless you trust all developers of the project that far, see [Ansible](ansible.md#playbook-source).
-- Roles are read at login and stay valid until the session expires (`SIMPLECD_SESSION_TTL`, default 4 hours). To lock someone out at once, remove the role in Keycloak and delete their sessions: `DELETE FROM sessions WHERE username = '<name>';`.
+- Role changes and disabled users take effect within `SIMPLECD_ROLE_REFRESH` (default 5 minutes); during a Keycloak outage the old roles stay valid until the session expires (`SIMPLECD_SESSION_TTL`, default 4 hours). To lock someone out at once, remove the role in Keycloak and delete their sessions: `DELETE FROM sessions WHERE username = '<name>';`.
 - Webhook processing happens in memory after the `202` answer; a crash in between loses the event until it is redelivered.
 - Locks coordinate people; they are not an access control.
 - `SIMPLECD_REGISTRY_CHECK=off`, `SIMPLECD_REGISTRY_PLAIN_HTTP` and `SIMPLECD_RUNNER=process` are for local development and tests only. The process runner refuses to start with an `https://` base URL.
