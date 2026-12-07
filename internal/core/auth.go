@@ -3,6 +3,7 @@
 package core
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -108,12 +109,39 @@ type Permissions struct {
 	Maintenance bool `json:"maintenance"`
 }
 
-func PermissionsFor(u User, t config.Target) Permissions {
-	if u.IsAdmin() {
-		return Permissions{Deploy: true, Override: true, Maintenance: true}
+// Access says which roles grant each permission on a target: a user holds a
+// permission when they have every role of at least one group. The UI shows
+// it, and PermissionsFor derives from it, so both always agree.
+type Access struct {
+	Deploy      [][]string `json:"deploy"`
+	Override    [][]string `json:"override"`
+	Maintenance [][]string `json:"maintenance"`
+}
+
+func AccessFor(t config.Target) Access {
+	group := func(project string, extra ...string) []string {
+		return append([]string{ProjectRoleName(t.Project, project)}, extra...)
 	}
-	role := u.ProjectRole(t.Project)
-	maintainer := role == RoleMaintainer
-	deploy := role != "" && (t.Role == "" || u.Has(t.Role))
-	return Permissions{Deploy: deploy, Override: deploy && maintainer, Maintenance: maintainer}
+	var target []string
+	if t.Role != "" {
+		target = []string{t.Role}
+	}
+	admin := []string{RolePlatformAdmin}
+	return Access{
+		Deploy:      [][]string{admin, group(RoleDeveloper, target...), group(RoleMaintainer, target...)},
+		Override:    [][]string{admin, group(RoleMaintainer, target...)},
+		Maintenance: [][]string{admin, group(RoleMaintainer)},
+	}
+}
+
+// Holds reports whether u has every role of at least one group.
+func (u User) Holds(groups [][]string) bool {
+	return slices.ContainsFunc(groups, func(g []string) bool {
+		return !slices.ContainsFunc(g, func(r string) bool { return !u.Has(r) })
+	})
+}
+
+func PermissionsFor(u User, t config.Target) Permissions {
+	a := AccessFor(t)
+	return Permissions{Deploy: u.Holds(a.Deploy), Override: u.Holds(a.Override), Maintenance: u.Holds(a.Maintenance)}
 }

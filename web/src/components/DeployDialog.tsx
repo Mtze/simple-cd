@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { ApiError, api, errorMessage } from '../api/client';
 import type { ArtifactBrief, Target } from '../api/types';
+import { missingRoles } from '../lib/access';
+import { useMe } from '../lib/me';
 import { useApi } from '../lib/useApi';
 import { navigate } from '../lib/router';
 import { formatAbsolute } from '../lib/time';
@@ -21,6 +23,7 @@ export function DeployDialog({ target, artifact, onClose }: { target: Target; ar
   const [busy, setBusy] = useState(false);
 
   const p = plan.data;
+  const missing = missingRoles(target.access.deploy, useMe().user.roles);
 
   let body;
   if (!p) {
@@ -82,7 +85,10 @@ export function DeployDialog({ target, artifact, onClose }: { target: Target; ar
         </dl>
 
         {!p.permissions.deploy && (
-          <div className="callout callout-warn">You do not have permission to deploy to this target.</div>
+          <div className="callout callout-warn">
+            You do not have permission to deploy to this target
+            {missing.length > 0 && <>: you need <code>{missing.join(' + ')}</code></>}.
+          </div>
         )}
 
         {reasons.length > 0 && (

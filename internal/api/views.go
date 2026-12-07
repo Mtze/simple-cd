@@ -27,6 +27,7 @@ type targetView struct {
 	Current             *deployedView      `json:"current,omitempty"`
 	Active              []deploymentView   `json:"active"`
 	Permissions         core.Permissions   `json:"permissions"`
+	Access              core.Access        `json:"access"`
 }
 
 type maintenanceView struct {
@@ -159,7 +160,7 @@ func (s *Server) targetView(ctx context.Context, snap *snapshot, u core.User, t 
 		LockDurationSeconds: int64(snap.cfg.LockDuration(t).Seconds()), Role: t.Role, AutoDeploy: t.AutoDeploy,
 		Status:      core.TargetStatus(t, st, snap.active[t.ID], snap.now),
 		URL:         targetURL(t),
-		Permissions: core.PermissionsFor(u, t), Active: []deploymentView{},
+		Permissions: core.PermissionsFor(u, t), Access: core.AccessFor(t), Active: []deploymentView{},
 	}
 	if st.Maintenance {
 		v.Maintenance = &maintenanceView{Reason: st.MaintenanceReason, By: st.MaintenanceBy, Since: st.MaintenanceSince}
