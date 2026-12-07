@@ -29,6 +29,7 @@ export function mockFetch(routes: Record<string, Handler>) {
 export const ME: Me = {
   user: { username: 'alice', name: 'Alice Example', email: 'alice@example.org', roles: ['project:org/app:developer'] },
   isAdmin: false,
+  roleRefreshSeconds: 300,
 };
 
 export function makeTarget(over: Partial<Target> = {}): Target {
@@ -42,6 +43,11 @@ export function makeTarget(over: Partial<Target> = {}): Target {
     status: 'available',
     active: [],
     permissions: { deploy: false, override: false, maintenance: false },
+    access: {
+      deploy: [['platform-admin'], ['project:org/app:developer'], ['project:org/app:maintainer']],
+      override: [['platform-admin'], ['project:org/app:maintainer']],
+      maintenance: [['platform-admin'], ['project:org/app:maintainer']],
+    },
     ...over,
   };
 }

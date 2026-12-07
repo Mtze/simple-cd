@@ -37,6 +37,7 @@ Attacker model: a **developer** can push any branch of a project repository, run
 - [ ] `safeReturn` only returns local paths: no scheme or host, no control characters, no backslash, nothing under `/auth/`.
 - [ ] A login without a client role, or with a reserved name (`system`, `auto-deploy`, `github`), gets 403.
 - [ ] Session cookies are `HttpOnly`, `SameSite=Lax`, and `__Host-` plus `Secure` with an https base URL; the database stores only the SHA-256 of the session id.
+- [ ] The refresh token lives only in the `simplecd_refresh` cookie, never in the database. A due role refresh ends the session when Keycloak answers `invalid_grant`, the cookie is missing, `sub` differs or no client role is left; only an unreachable Keycloak keeps the old roles.
 
 ## API and browser
 

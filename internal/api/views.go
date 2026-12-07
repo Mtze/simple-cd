@@ -31,6 +31,7 @@ type targetView struct {
 	Permissions         core.Permissions   `json:"permissions"`
 	Agent               *agentView         `json:"agent,omitempty"` // only targets with a target agent
 	State               []slotView         `json:"state,omitempty"`
+	Access              core.Access        `json:"access"`
 }
 
 // agentView is the newest run of a target's agent.
@@ -198,7 +199,7 @@ func (s *Server) targetView(ctx context.Context, snap *snapshot, u core.User, t 
 		LockDurationSeconds: int64(snap.cfg.LockDuration(t).Seconds()), Role: t.Role, AutoDeploy: t.AutoDeploy,
 		Status:      core.TargetStatus(t, st, snap.active[t.ID], snap.now),
 		URL:         targetURL(t),
-		Permissions: core.PermissionsFor(u, t), Active: []deploymentView{},
+		Permissions: core.PermissionsFor(u, t), Access: core.AccessFor(t), Active: []deploymentView{},
 	}
 	if st.Maintenance {
 		v.Maintenance = &maintenanceView{Reason: st.MaintenanceReason, By: st.MaintenanceBy, Since: st.MaintenanceSince}

@@ -56,6 +56,7 @@ type Server struct {
 	Wakes         *Wakes          // wakes this replica's agent streams on new jobs
 	Shutdown      context.Context // ends agent streams, which http.Server.Shutdown does not
 	NoPush        bool            // no push runner: push targets are a configuration error
+	RoleRefresh   time.Duration   // how fast role changes in Keycloak reach a session, for the UI
 }
 
 func (s *Server) Handler() http.Handler {
@@ -228,7 +229,7 @@ func decode(r *http.Request, v any) error {
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	u := auth.UserFrom(r.Context())
-	out := map[string]any{"user": u, "isAdmin": u.IsAdmin()}
+	out := map[string]any{"user": u, "isAdmin": u.IsAdmin(), "roleRefreshSeconds": int64(s.RoleRefresh.Seconds())}
 	if err := s.Config.LastError(); err != nil && u.IsAdmin() {
 		out["configError"] = err.Error()
 	} else if s.NoPush && u.IsAdmin() {

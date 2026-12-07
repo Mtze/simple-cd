@@ -30,8 +30,11 @@ Target agents use their own routes under `/agent/v1`, see the [target agent prot
 - API responses carry `Cache-Control: no-store`.
 - Errors use `{"error": "<message>", "code": "<code>"}` plus extra fields
   described per endpoint.
-- Every response for a target includes `permissions`. The UI hides controls
-  the user cannot use; the server enforces the same rules.
+- Every response for a target includes `permissions` and `access`. The UI
+  hides controls the user cannot use; the server enforces the same rules.
+  `access` lists, per permission, the groups of Keycloak client roles that
+  grant it: a user holds the permission with every role of one group. The
+  server derives `permissions` from it.
 
 ## Error codes
 
@@ -51,6 +54,9 @@ Target agents use their own routes under `/agent/v1`, see the [target agent prot
 
 ```ts
 type Permissions = { deploy: boolean; override: boolean; maintenance: boolean };
+
+// e.g. deploy: [["platform-admin"], ["project:org/app:developer", "deploy:app-prod"], ...]
+type Access = { deploy: string[][]; override: string[][]; maintenance: string[][] };
 
 type TargetStatus = "maintenance" | "deploying" | "locked" | "available";
 
@@ -72,6 +78,7 @@ type Target = {
   permissions: Permissions;
   agent?: AgentStatus;           // only targets with a target agent
   state?: SlotState[];           // install state the target agent reported, per slot
+  access: Access;
 };
 
 // The newest run of a target's target agent.
@@ -166,11 +173,12 @@ type User = { username: string; name: string; email: string; roles: string[] };
 
 ```json
 { "user": { "username": "alice", "name": "Alice", "email": "a@x", "roles": ["project:org/app:developer"] },
-  "isAdmin": false,
+  "isAdmin": false, "roleRefreshSeconds": 300,
   "configError": "only for platform admins, when the last config reload failed",
   "vaultError": "only for platform admins, while Vault does not answer: Vault unreachable since ..." }
 ```
 
+`roleRefreshSeconds` says how fast role changes in Keycloak reach the session; `0` means at the next login.
 `configError` also names a push target on a server without push runner (`SIMPLECD_EXECUTOR_IMAGE` empty).
 
 ### `GET /api/projects`

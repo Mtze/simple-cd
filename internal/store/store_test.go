@@ -178,6 +178,26 @@ func TestSessionsAndAudit(t *testing.T) {
 	}
 }
 
+func TestRoleRefresh(t *testing.T) {
+	s := storetest.New(t)
+	s.CreateSession(ctx, store.Session{IDHash: "h", Subject: "s", Username: "alice", Roles: []string{"viewer"}, ExpiresAt: time.Now().Add(time.Hour)})
+	got, _ := s.Session(ctx, "h")
+	first, err := s.ClaimRoleRefresh(ctx, "h", got.RolesCheckedAt)
+	if err != nil || !first {
+		t.Fatal("first claim lost", err)
+	}
+	if second, _ := s.ClaimRoleRefresh(ctx, "h", got.RolesCheckedAt); second {
+		t.Fatal("two requests may refresh the same session")
+	}
+	if err := s.UpdateSessionUser(ctx, "h", "Alice", "a@x", []string{"platform-admin"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.Session(ctx, "h")
+	if got.Name != "Alice" || got.Roles[0] != "platform-admin" {
+		t.Fatalf("not updated: %+v", got)
+	}
+}
+
 func TestChangeEvents(t *testing.T) {
 	s := storetest.New(t)
 	lctx, cancel := context.WithTimeout(ctx, 15*time.Second)

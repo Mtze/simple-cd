@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ArtifactBrief, Plan } from '../api/types';
-import { json, makeTarget, mockFetch, renderWithMe } from '../test/helpers';
+import { ME, json, makeTarget, mockFetch, renderWithMe } from '../test/helpers';
 import { DeployDialog } from './DeployDialog';
 
 const artifact: ArtifactBrief = { id: 12, repo: 'org/app', sha: 'abc1234def5678', source: 'pr', refName: 'feature/x', pr: 42 };
@@ -42,6 +42,13 @@ describe('DeployDialog', () => {
     open();
     expect((await deployButton()).disabled).toBe(true);
     expect(screen.getByText('image ghcr.io/org/app missing')).toBeTruthy();
+  });
+
+  it('names the missing role without deploy permission', async () => {
+    mockFetch({ [PLAN]: () => json(200, plan({ permissions: { deploy: false, override: false, maintenance: false } })) });
+    renderWithMe(<DeployDialog target={target} artifact={artifact} onClose={() => {}} />, { ...ME, user: { ...ME.user, roles: ['viewer'] } });
+    expect((await deployButton()).disabled).toBe(true);
+    expect(screen.getByText('project:org/app:developer')).toBeTruthy();
   });
 
   it('requires the review checkbox when the config changes', async () => {

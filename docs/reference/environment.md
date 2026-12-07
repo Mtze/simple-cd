@@ -45,6 +45,7 @@ The pass-through variables for the executor (`VAULT_*`, `SIMPLECD_VAULT_*`) are 
 | `SIMPLECD_GITHUB_PRIVATE_KEY` | yes | | GitHub App private key, PEM (PKCS#1 or PKCS#8 RSA) |
 | `SIMPLECD_GITHUB_WEBHOOK_SECRET` | yes | | GitHub App webhook secret |
 | `SIMPLECD_SESSION_TTL` | no | `4h` | session lifetime, Go duration or days (`1d`) |
+| `SIMPLECD_ROLE_REFRESH` | no | `5m` | how old the roles of a session may get before the server refreshes them from Keycloak ([Keycloak](../admin/keycloak.md#roles)); `0` reads them at login only |
 | `SIMPLECD_LISTEN` | no | `:8080` | listen address |
 | `SIMPLECD_GITHUB_API_URL` | no | `https://api.github.com` | GitHub API base URL, for GitHub Enterprise Server |
 | `SIMPLECD_GIT_SSH_HOST` | no | `github.com` | SSH host for cloning app repositories for Ansible targets with `source: repo` |

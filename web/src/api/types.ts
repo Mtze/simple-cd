@@ -2,6 +2,9 @@
 
 export type Permissions = { deploy: boolean; override: boolean; maintenance: boolean };
 
+// Groups of Keycloak client roles per permission; one complete group grants it.
+export type Access = { deploy: string[][]; override: string[][]; maintenance: string[][] };
+
 export type TargetStatus = 'maintenance' | 'deploying' | 'locked' | 'available';
 export type Source = 'pr' | 'branch' | 'release';
 export type DeploymentStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'timed_out';
@@ -24,6 +27,7 @@ export type Target = {
   permissions: Permissions;
   agent?: AgentStatus; // only targets with a target agent
   state?: SlotState[];
+  access: Access;
 };
 
 // The newest run of a target's agent.
@@ -154,7 +158,7 @@ export type Preview = {
 
 export type User = { username: string; name: string; email: string; roles: string[] };
 
-export type Me = { user: User; isAdmin: boolean; configError?: string; vaultError?: string };
+export type Me = { user: User; isAdmin: boolean; roleRefreshSeconds: number; configError?: string; vaultError?: string };
 
 export type ProjectSummary = { name: string; role: string; targets: Target[]; livePreviews: number };
 export type Project = { name: string; role: string; targets: Target[]; previews: Preview[] };

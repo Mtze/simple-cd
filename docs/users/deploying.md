@@ -44,6 +44,10 @@ Preview targets never show `deploying`, because every pull request has its own s
 
 The card also shows what is deployed (for non-preview targets), who deployed it and when, and links to active deployments.
 
+Below the card, **Access** lists which Keycloak roles grant deploy, taking over the lock and maintenance on this target, and from which builds the target auto-deploys.
+Roles you have are marked; when you lack a permission, it names the roles you need.
+It shows roles, not people: who holds a role is decided in Keycloak.
+
 ![Target page of a locked target with its deployments and lock history]({{ '/assets/screenshots/target.png' | relative_url }})
 
 ## Artifacts
@@ -67,7 +71,8 @@ Below, every target of the project gets a chip:
 
 **Deploy** at the end of the row opens a menu with the targets you may deploy to.
 Targets the artifact is not ready for are greyed out with the first reason.
-The button is missing when you lack the deploy permission for every target of the project.
+Targets that need an extra role you do not have are greyed out with that role, for example `needs deploy:app-prod`.
+The button is missing when you have no developer or maintainer role in the project.
 
 Preview targets only appear in the **Pull requests** tab.
 

@@ -96,7 +96,7 @@ func setupConfig(t *testing.T, yaml string) *env {
 	s := &Server{
 		Store: st, Config: holder, Core: svc, Auth: fakeAuth{}, WebhookSecret: []byte("hook"),
 		BaseURL: "https://cd.example.org", Events: &Hub{}, ClientID: "simple-cd",
-		Issuer: "https://kc.example.org/realms/main",
+		Issuer: "https://kc.example.org/realms/main", RoleRefresh: 5 * time.Minute,
 		Ingest: &ingest.Ingester{Config: holder, Store: st, Core: svc},
 		UI:     fstest.MapFS{"index.html": {Data: []byte("<html>app</html>")}, "assets/app.js": {Data: []byte("js")}},
 	}
@@ -156,7 +156,7 @@ func TestUnauthenticatedAndSecurityHeaders(t *testing.T) {
 func TestMeAndProjectsPermissions(t *testing.T) {
 	e := setup(t)
 	_, me := e.do(t, &admin, "GET", "/api/me", nil)
-	if me["isAdmin"] != true {
+	if me["isAdmin"] != true || me["roleRefreshSeconds"] != 300.0 {
 		t.Fatalf("me = %v", me)
 	}
 
@@ -171,6 +171,7 @@ func TestMeAndProjectsPermissions(t *testing.T) {
 			ID          string
 			Status      string
 			Permissions core.Permissions
+			Access      core.Access
 		}
 	}
 	json.NewDecoder(resp.Body).Decode(&projects)
@@ -181,6 +182,9 @@ func TestMeAndProjectsPermissions(t *testing.T) {
 	perms := map[string]core.Permissions{}
 	for _, tv := range projects[0].Targets {
 		perms[tv.ID] = tv.Permissions
+		if tv.ID == "app-prod" && len(tv.Access.Deploy) != 3 {
+			t.Fatalf("access = %+v", tv.Access)
+		}
 	}
 	if !perms["app-test"].Deploy || perms["app-prod"].Deploy || perms["app-test"].Override {
 		t.Fatalf("permissions = %+v", perms)

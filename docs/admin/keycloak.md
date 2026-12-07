@@ -81,7 +81,10 @@ Give people who should only watch a role such as `viewer`, which grants nothing 
 The usernames `system`, `auto-deploy` and `github` are refused, because the audit log uses them for the server's own actions.
 
 Assign roles to groups rather than to single users where you can.
-simple-cd stores the roles in the session at login, so role changes apply at the next login (sessions last 4 hours by default).
+simple-cd reads the roles at login and refreshes them with the refresh token from Keycloak when they are older than `SIMPLECD_ROLE_REFRESH` (5 minutes by default).
+So role changes reach logged-in users within 5 minutes, and a user disabled in Keycloak, or whose Keycloak session ended, loses access within 5 minutes.
+The simple-cd session therefore also ends with the Keycloak SSO session: after a break longer than **SSO Session Idle** (Realm settings > Sessions, 30 minutes by default) users log in again.
+Keycloak issues refresh tokens to the client by default; with `SIMPLECD_ROLE_REFRESH=0` simple-cd reads roles at login only.
 To take access away at once, remove the role and delete the user's sessions in Postgres: `DELETE FROM sessions WHERE username = '<name>';`.
 
 ## Protocol mapper (required)
@@ -133,6 +136,7 @@ In the import dialog, tick **Client roles** and set **If a resource already exis
 The dialog defaults to **Fail import** and ignores the setting in the file, so with the default the import stops at the first role that exists.
 With **Skip**, existing roles and their assignments stay as they are, so import the file again after every new project or target role.
 Which users or groups get a role stays your decision in Keycloak; simple-cd does not expect one group per project.
+**Access** on each target page shows which of these roles grant deploy, lock takeover and maintenance on that target.
 
 To create roles from a script instead, this one creates the two roles of a project with `kcadm.sh` and optionally assigns them to groups:
 

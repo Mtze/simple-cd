@@ -88,6 +88,7 @@ The chart lives in the repository at `deploy/helm/simple-cd`.
 | `oidc.issuer` | `https://keycloak.example.org/realms/main` | Keycloak realm URL |
 | `oidc.clientID` | `simple-cd` | Keycloak client ID; roles are read from this client |
 | `oidc.sessionTTL` | `4h` | session lifetime |
+| `oidc.roleRefresh` | `5m` | how often the server refreshes the roles of a session from Keycloak; `0` reads them at login only |
 | `oidc.mcpClientID` | `""` | public Keycloak client of MCP clients; turns on the [MCP endpoint](../reference/mcp.md), see [Keycloak](keycloak.md#mcp-client-optional) |
 | `github.appID` | `""` (required) | GitHub App ID |
 | `github.apiURL` | `https://api.github.com` | GitHub API URL, change for GitHub Enterprise Server |

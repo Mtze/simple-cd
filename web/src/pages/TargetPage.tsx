@@ -1,5 +1,6 @@
 import { api } from '../api/client';
 import type { LockEvent } from '../api/types';
+import { AccessSection } from '../components/AccessSection';
 import { ErrorBox, Loading, RelTime } from '../components/common';
 import { DeploymentTable } from '../components/tables';
 import { TargetCard } from '../components/TargetCard';
@@ -29,6 +30,8 @@ export function TargetPage({ id }: { id: string }) {
       </nav>
 
       <TargetCard target={target} onChanged={res.reload} heading="h1" linkTitle={false} />
+
+      <AccessSection target={target} />
 
       <section className="section" aria-labelledby="history-h">
         <h2 id="history-h">Deployments</h2>

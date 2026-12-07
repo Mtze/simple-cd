@@ -176,7 +176,7 @@ Postponed until after the AET rollout, and only if copying the module block turn
 
 ## Server
 
-- **Migration `004_agents.sql`:**
+- **Migration `005_agents.sql`:**
   - `agent_jobs`: `deployment_id` (primary key), `target`, `spec` (jsonb), `deadline`, `min_agent_version`, `claimed_by` (run), `claim`, `claimed_at`, `acked_at`, `done`, `succeeded`, `message`, `revision`.
   - `agent_log`: `deployment_id`, `offset`, `data`, primary key `(deployment_id, offset)`.
   - `agent_status`: `target`, `run`, `host`, `slots`, `stream`, `version`, `capabilities` (jsonb), `last_seen`, primary key `(target, run)`.
