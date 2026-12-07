@@ -3,22 +3,41 @@ kind: ServiceAccount
 metadata:
   name: {{ include "simple-cd.name" . }}
   labels: {{- include "simple-cd.labels" . | nindent 4 }}
+{{- if .Values.executor.enabled }}
+{{- $ns := .Values.executor.namespace }}
+{{- if .Values.executor.createNamespace }}
 ---
-# The executor's identity for the Vault login. It needs no Kubernetes permissions.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    {{- include "simple-cd.labels" . | nindent 4 }}
+    pod-security.kubernetes.io/enforce: restricted
+{{- end }}
+{{- range .Values.config.targets }}
+{{- if or .push (eq .type "ansible") }}
+---
+# The Vault identity of this target's executor Jobs. It needs no Kubernetes
+# permissions; the id "default" is refused by the configuration.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ .Values.executor.serviceAccount }}
-  labels: {{- include "simple-cd.labels" . | nindent 4 }}
-  {{- with .Values.executor.serviceAccountAnnotations }}
+  name: {{ .id }}
+  namespace: {{ $ns }}
+  labels: {{- include "simple-cd.labels" $ | nindent 4 }}
+  {{- with $.Values.executor.serviceAccountAnnotations }}
   annotations: {{- toYaml . | nindent 4 }}
   {{- end }}
+{{- end }}
+{{- end }}
 ---
-# The server only manages executor Jobs in its own namespace.
+# The server only manages executor Jobs in the executor namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ include "simple-cd.name" . }}
+  namespace: {{ $ns }}
   labels: {{- include "simple-cd.labels" . | nindent 4 }}
 rules:
   - apiGroups: ["batch"]
@@ -30,11 +49,15 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: {{ include "simple-cd.name" . }}
+  namespace: {{ $ns }}
   labels: {{- include "simple-cd.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
@@ -44,3 +67,28 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "simple-cd.name" . }}
     namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- if .Values.vault.tokenReview }}
+---
+# A Vault outside this cluster has no token of its own for the TokenReview
+# API, so it reviews each login with the logging-in token. That token's
+# service account then needs system:auth-delegator.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "simple-cd.name" . }}-vault-token-review
+  labels: {{- include "simple-cd.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - {kind: ServiceAccount, name: {{ include "simple-cd.name" . }}, namespace: {{ .Release.Namespace }}}
+  {{- if .Values.executor.enabled }}
+  {{- range .Values.config.targets }}
+  {{- if or .push (eq .type "ansible") }}
+  - {kind: ServiceAccount, name: {{ .id }}, namespace: {{ $.Values.executor.namespace }}}
+  {{- end }}
+  {{- end }}
+  {{- end }}
+{{- end }}

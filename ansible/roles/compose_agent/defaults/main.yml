@@ -1,0 +1,35 @@
+---
+# Required, no defaults:
+# simple_cd_target: prompt-dev                  # the target id from the simple-cd configuration
+# simple_cd_server: https://cd.example.org      # the server the agent connects to
+# simple_cd_vault_address: https://vault.example.org
+# simple_cd_registries: [ghcr.io/prompt-edu/prompt, docker.io/library/postgres]  # allowed image prefixes
+# simple_cd_role_id: ...                        # AppRole role_id, from the target module's output
+# simple_cd_secret_id: ...                      # AppRole secret_id, keep it in Ansible Vault
+# simple_cd_agent_version: 0.2.0                # tag of the agent image
+
+simple_cd_agent_image: ghcr.io/mtze/simple-cd-executor
+
+# The target directory, mounted at the same path so relative bind mounts in Compose files resolve on the host.
+simple_cd_dir: "/opt/simple-cd/{{ simple_cd_target }}"
+
+simple_cd_vault_kv_mount: secret
+simple_cd_vault_prefix: simple-cd
+
+# Holds role_id and secret_id, mode 0600.
+simple_cd_approle_file: "/etc/simple-cd-agent-{{ simple_cd_target }}.approle"
+simple_cd_approle_owner: root
+
+# Registry logins for private images, mounted read-only when the file exists.
+simple_cd_docker_config: /root/.docker/config.json
+
+# Install Docker Engine and the Compose plugin from download.docker.com (Debian and Ubuntu)
+# when `docker compose version` fails. Set to false to manage Docker yourself.
+simple_cd_install_docker: true
+
+# Optional private CA bundle on the host, for the server, Vault and registries.
+simple_cd_ca_file: ""
+
+# Optional Compose services that skip the agent's policy check, each pinned by its hash,
+# for example ["reverse-proxy=c00395bbd137..."] from `docker compose config --hash reverse-proxy`.
+simple_cd_compose_allow: []

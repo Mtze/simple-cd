@@ -17,7 +17,8 @@ const EventArtifacts = "artifacts"
 
 type Event struct {
 	Kind    string `json:"kind"`
-	Project string `json:"project"`
+	Project string `json:"project,omitempty"`
+	Target  string `json:"target,omitempty"`
 }
 
 // notify is best effort: a lost event only delays the UI until its next poll.

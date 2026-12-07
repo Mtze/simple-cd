@@ -97,15 +97,14 @@ Details in [Local development](https://mtze.me/simple-cd/contributors/developmen
 
 You need a Kubernetes cluster with a [Gateway API](https://gateway-api.sigs.k8s.io/) Gateway, PostgreSQL, a [Keycloak client](https://mtze.me/simple-cd/admin/keycloak.html), a [GitHub App](https://mtze.me/simple-cd/admin/github-app.html) and [Vault](https://mtze.me/simple-cd/admin/vault.html) with Kubernetes auth.
 
-1. Create the Secret with the database URL, the OIDC client secret and the GitHub App key and webhook secret:
+1. Set up Vault with the [Terraform module](https://mtze.me/simple-cd/admin/terraform.html) and write the server's secrets:
 
    ```sh
-   kubectl create namespace simple-cd
-   kubectl -n simple-cd create secret generic simple-cd \
-     --from-literal=database-url='postgres://simplecd:...@db.example.org:5432/simplecd?sslmode=require' \
-     --from-literal=oidc-client-secret='...' \
-     --from-file=github-private-key=simple-cd.private-key.pem \
-     --from-literal=github-webhook-secret='...'
+   vault kv put secret/simple-cd/server \
+     database_url='postgres://simplecd:...@db.example.org:5432/simplecd?sslmode=require' \
+     oidc_client_secret='...' \
+     github_private_key=@simple-cd.private-key.pem \
+     github_webhook_secret='...'
    ```
 
 2. Write `values.yaml`:
@@ -122,7 +121,7 @@ You need a Kubernetes cluster with a [Gateway API](https://gateway-api.sigs.k8s.
    config:
      defaults: {registries: [ghcr.io/example/]}
      targets:
-       - {id: app-test, project: example/app, type: helm, cluster: "vault:secret/cd/clusters/test", namespace: app}
+       - {id: app-test, project: example/app, type: helm, agent: true, namespace: app}
    ```
 
 3. Install the chart from a checkout of the release tag; the chart uses the images of that release:

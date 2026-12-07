@@ -30,12 +30,17 @@ When the stored run is newer than the incoming one, nothing changes; otherwise c
 The deploy dialog first asks for a plan, which computes readiness, the diff against the last successful deployment, the lock situation and a digest of the plan without changing anything.
 On **Deploy**, the dialog sends the digest; core checks permissions, readiness, the registry and the diff again.
 If someone deployed to the slot since the plan, the digest no longer matches and core answers `409 plan_changed` with the new diff and digest.
-Agents deploy the same way through the [MCP endpoint](../reference/mcp.md).
+Coding agents deploy the same way through the [MCP endpoint](../reference/mcp.md).
 Then one transaction locks the target's state row (`SELECT ... FOR UPDATE`), rejects maintenance and foreign locks, inserts the pending deployment (the unique index on target and slot rejects a busy slot) and takes or extends the lock.
-The worker on the leader replica picks the pending row up within two seconds, creates the Job, marks the deployment running and creates a GitHub deployment.
-The executor logs in to Vault, reads the kubeconfig and values and runs Helm.
-Meanwhile the api component follows the pod log and streams it to the browser as Server-Sent Events.
-When the Job ends, the worker stores the status and the log and sets the GitHub deployment status.
+Core refuses a deploy with `409 agent_offline` when the target agent of the target was not seen for 30 seconds.
+The worker on the leader replica picks the pending row up within two seconds, marks the deployment running and creates a GitHub deployment.
+From there the path depends on the target:
+
+- **Push target:** the worker creates the Job in `simple-cd-executors` as the service account named like the target. The executor logs in to Vault, checks the freeze switches, reads `secret/simple-cd/targets/<id>` and runs Helm. The api component follows the pod log.
+- **Target agent:** `runner.Switch` hands the job to `runner.Agent`, which inserts a row into `agent_jobs` and sends a `pg_notify`. The replica that holds the target agent's stream claims the oldest open job of the target, on the notify or at the next ping within 15 seconds, and sends a `job` event. The target agent acks within 15 seconds, checks the job against its own installation, reads the freeze switches and its target's secret from Vault and runs the executor in its own process. It posts the log in chunks to `agent_log`, which the api component polls for the browser, and ends with `finish`, which records the result and the Helm revision.
+
+The [target agent job states](states.md#target-agent-job) show how a lost, restarted or removed target agent fails the deployment.
+When the Job or the target agent job ends, the worker stores the status and the log and sets the GitHub deployment status.
 
 ## Preview lifecycle
 

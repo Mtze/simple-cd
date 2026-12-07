@@ -17,10 +17,12 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-var fakeTools = []string{"helm", "kubectl", "ssh", "git", "ansible-playbook"}
+var fakeTools = []string{"helm", "kubectl", "ssh", "git", "ansible-playbook", "docker"}
 
 // The test binary doubles as every external tool: setup symlinks it under the
-// tool names, and TestMain records each call to $FAKE_DIR/calls.jsonl.
+// tool names, and TestMain records each call to calls.jsonl next to the
+// symlinks. The executor passes only a few variables to its tools; PATH is
+// one of them, and setup puts the symlinks first in it.
 func TestMain(m *testing.M) {
 	if name := filepath.Base(os.Args[0]); slices.Contains(fakeTools, name) {
 		os.Exit(fakeTool(name, os.Args[1:]))
@@ -34,19 +36,25 @@ type call struct {
 	Stdin string            `json:"stdin"`
 	Dir   string            `json:"dir"`
 	Env   map[string]string `json:"env"`
+	Keys  []string          `json:"keys"` // names of every environment variable
 }
 
 func fakeTool(name string, args []string) int {
-	dir := os.Getenv("FAKE_DIR")
+	dir := filepath.SplitList(os.Getenv("PATH"))[0]
 	stdin, _ := io.ReadAll(os.Stdin)
 	wd, _ := os.Getwd()
 	env := map[string]string{}
-	for _, k := range []string{"KUBECONFIG", "HELM_REGISTRY_CONFIG", "GIT_SSH_COMMAND", "ANSIBLE_SSH_ARGS", "ANSIBLE_HOST_KEY_CHECKING"} {
+	for _, k := range []string{"KUBECONFIG", "HELM_REGISTRY_CONFIG", "GIT_SSH_COMMAND", "ANSIBLE_SSH_ARGS", "ANSIBLE_HOST_KEY_CHECKING", "HOME", "COMPOSE_EXPERIMENTAL_OCI_REMOTE"} {
 		if v, ok := os.LookupEnv(k); ok {
 			env[k] = v
 		}
 	}
-	line, _ := json.Marshal(call{name, args, string(stdin), wd, env})
+	var keys []string
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		keys = append(keys, k)
+	}
+	line, _ := json.Marshal(call{name, args, string(stdin), wd, env, keys})
 	f, err := os.OpenFile(filepath.Join(dir, "calls.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 99
@@ -59,6 +67,19 @@ func fakeTool(name string, args []string) int {
 		if ns, err := os.ReadFile(filepath.Join(dir, "namespace.json")); err == nil {
 			os.Stdout.Write(ns)
 		}
+	case name == "kubectl" && len(args) > 1 && args[0] == "auth":
+		if _, err := os.Stat(filepath.Join(dir, "can-i-yes")); err == nil {
+			os.Stdout.WriteString("yes\n")
+		} else {
+			os.Stdout.WriteString("no\n")
+			return 1
+		}
+	case name == "docker" && slices.Contains(args, "--hash"):
+		h, _ := os.ReadFile(filepath.Join(dir, "compose-hashes.txt"))
+		os.Stdout.Write(h)
+	case name == "docker" && slices.Contains(args, "config"):
+		m, _ := os.ReadFile(filepath.Join(dir, "compose-model.json"))
+		os.Stdout.Write(m)
 	case name == "git" && len(args) > 0 && args[0] == "clone":
 		os.MkdirAll(args[len(args)-1], 0o700)
 	case name == "git" && len(args) > 0 && args[0] == "checkout":
@@ -76,7 +97,8 @@ func fakeTool(name string, args []string) int {
 type env struct {
 	fake, secrets string
 	vars          map[string]string
-	vaultNS       []string // X-Vault-Namespace headers seen
+	vaultNS       []string          // X-Vault-Namespace headers seen
+	vaultRaw      map[string]string // Vault path => raw 404 body, for odd answers
 	out           strings.Builder
 }
 
@@ -136,7 +158,7 @@ func (e *env) assertSafe(t *testing.T, secrets map[string]map[string]any) {
 	}
 	for _, data := range secrets {
 		for k, v := range data {
-			if k == "user" || k == "username" {
+			if k == "ssh_user" || k == "registry_username" {
 				continue
 			}
 			for _, line := range strings.Split(v.(string), "\n") {
@@ -152,9 +174,9 @@ const saJWT = "sa-jwt-token"
 
 func setup(t *testing.T, secrets map[string]map[string]any) *env {
 	t.Helper()
-	e := &env{fake: t.TempDir(), secrets: filepath.Join(t.TempDir(), "secrets")}
-
 	bin := t.TempDir()
+	e := &env{fake: bin, secrets: filepath.Join(t.TempDir(), "secrets")}
+
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +187,6 @@ func setup(t *testing.T, secrets map[string]map[string]any) *env {
 		}
 	}
 	t.Setenv("PATH", bin)
-	t.Setenv("FAKE_DIR", e.fake)
 	t.Setenv("TMPDIR", t.TempDir())
 
 	const token = "vault-client-token"
@@ -188,6 +209,11 @@ func setup(t *testing.T, secrets map[string]map[string]any) *env {
 			return
 		}
 		ref, ok := strings.CutPrefix(r.URL.Path, "/v1/secret/data/")
+		if body, odd := e.vaultRaw["secret/"+ref]; odd {
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(body))
+			return
+		}
 		data, found := secrets["secret/"+ref]
 		if r.Method != http.MethodGet || !ok || !found {
 			w.WriteHeader(http.StatusNotFound)
@@ -201,18 +227,23 @@ func setup(t *testing.T, secrets map[string]map[string]any) *env {
 	jwtFile := filepath.Join(t.TempDir(), "token")
 	os.WriteFile(jwtFile, []byte(saJWT+"\n"), 0o600)
 	e.vars = map[string]string{
-		"VAULT_ADDR":             srv.URL,
-		"SIMPLECD_VAULT_ROLE":    "cd-executor",
-		"SIMPLECD_SA_TOKEN_FILE": jwtFile,
-		"SIMPLECD_SECRETS_DIR":   e.secrets,
+		"VAULT_ADDR":                srv.URL,
+		"SIMPLECD_VAULT_ROLE":       "cd-executor",
+		"SIMPLECD_VAULT_AUTH_MOUNT": "kubernetes",
+		"SIMPLECD_SA_TOKEN_FILE":    jwtFile,
+		"SIMPLECD_SECRETS_DIR":      e.secrets,
 	}
 	return e
 }
 
-var clusterSecret = map[string]any{"kubeconfig": "apiVersion: v1\nkind: Config\nclusters: [kube-secret-cluster]\n"}
+const kubeconfig = "apiVersion: v1\nkind: Config\nclusters: [kube-secret-cluster]\n"
+
+var clusterSecret = map[string]any{"kubeconfig": kubeconfig}
+
+// targetPath is the Vault path of a target's secret in the default layout.
+func targetPath(id string) string { return "secret/simple-cd/targets/" + id }
 
 func helmSpec(h HelmSpec) Spec {
-	h.ClusterSecret = "secret/cd/clusters/test"
 	if h.Release == "" {
 		h.Release = "app"
 	}
@@ -220,18 +251,16 @@ func helmSpec(h HelmSpec) Spec {
 }
 
 func TestHelmDeploy(t *testing.T) {
-	secrets := map[string]map[string]any{
-		"secret/cd/clusters/test": clusterSecret,
-		"secret/cd/values/test":   {"values": "replicas: 3\ndb:\n  password: s3cret-db-password\n"},
-		"secret/cd/registry":      {"username": "robot", "password": "registry-pass-123"},
-	}
+	secrets := map[string]map[string]any{targetPath("test"): {
+		"kubeconfig":        kubeconfig,
+		"values":            "replicas: 3\ndb:\n  password: s3cret-db-password\n",
+		"registry_username": "robot", "registry_password": "registry-pass-123",
+	}}
 	e := setup(t, secrets)
 	spec := helmSpec(HelmSpec{
 		Namespace: "app-test", Chart: "oci://ghcr.io/org/charts/app", Version: "1.2.3",
-		Values:         map[string]any{"replicas": 1, "image": map[string]any{"repository": "ghcr.io/org/app", "tag": "old"}},
-		ValuesSecret:   "secret/cd/values/test",
-		Set:            map[string]any{"image": map[string]any{"tag": "new"}, "replicas": 5},
-		RegistrySecret: "secret/cd/registry",
+		Values: map[string]any{"replicas": 1, "image": map[string]any{"repository": "ghcr.io/org/app", "tag": "old"}},
+		Set:    map[string]any{"image": map[string]any{"tag": "new"}, "replicas": 5},
 	})
 	if err := e.run(t, spec); err != nil {
 		t.Fatalf("run: %v\n%s", err, e.out.String())
@@ -291,12 +320,9 @@ func TestHelmDeploy(t *testing.T) {
 }
 
 func TestHelmPlainHTTPRegistry(t *testing.T) {
-	e := setup(t, map[string]map[string]any{
-		"secret/cd/clusters/test": clusterSecret,
-		"secret/cd/registry":      {"username": "robot", "password": "pw"},
-	})
+	e := setup(t, map[string]map[string]any{targetPath("test"): {"kubeconfig": kubeconfig, "registry_username": "robot", "registry_password": "pw"}})
 	e.vars["SIMPLECD_REGISTRY_PLAIN_HTTP"] = "other:5000,kind-registry:5000"
-	spec := helmSpec(HelmSpec{Namespace: "app", Chart: "oci://kind-registry:5000/charts/app", Version: "1.0.0", RegistrySecret: "secret/cd/registry"})
+	spec := helmSpec(HelmSpec{Namespace: "app", Chart: "oci://kind-registry:5000/charts/app", Version: "1.0.0"})
 	if err := e.run(t, spec); err != nil {
 		t.Fatalf("run: %v\n%s", err, e.out.String())
 	}
@@ -307,7 +333,7 @@ func TestHelmPlainHTTPRegistry(t *testing.T) {
 		}
 	}
 
-	e = setup(t, map[string]map[string]any{"secret/cd/clusters/test": clusterSecret})
+	e = setup(t, map[string]map[string]any{targetPath("test"): clusterSecret})
 	e.vars["SIMPLECD_REGISTRY_PLAIN_HTTP"] = "kind-registry:5000"
 	if err := e.run(t, helmSpec(HelmSpec{Namespace: "app", Chart: "oci://ghcr.io/org/app", Version: "1.0.0"})); err != nil {
 		t.Fatal(err)
@@ -318,13 +344,10 @@ func TestHelmPlainHTTPRegistry(t *testing.T) {
 }
 
 func TestHelmValuesVaultOverridesRepo(t *testing.T) {
-	secrets := map[string]map[string]any{
-		"secret/cd/clusters/test": clusterSecret,
-		"secret/cd/values/test":   {"values": "replicas: 3\n"},
-	}
+	secrets := map[string]map[string]any{targetPath("test"): {"kubeconfig": kubeconfig, "values": "replicas: 3\n"}}
 	e := setup(t, secrets)
 	spec := helmSpec(HelmSpec{Namespace: "ns", Chart: "oci://r.example/c", Version: "1", Timeout: "5m0s",
-		Values: map[string]any{"replicas": 1, "keep": true}, ValuesSecret: "secret/cd/values/test"})
+		Values: map[string]any{"replicas": 1, "keep": true}})
 	if err := e.run(t, spec); err != nil {
 		t.Fatalf("run: %v\n%s", err, e.out.String())
 	}
@@ -343,7 +366,7 @@ func TestHelmValuesVaultOverridesRepo(t *testing.T) {
 }
 
 func TestMissingVaultKey(t *testing.T) {
-	e := setup(t, map[string]map[string]any{"secret/cd/clusters/test": {"other": "x"}})
+	e := setup(t, map[string]map[string]any{targetPath("test"): {"other": "x"}})
 	err := e.run(t, helmSpec(HelmSpec{Namespace: "ns", Chart: "oci://r.example/c", Version: "1"}))
 	if err == nil || !strings.Contains(err.Error(), `no key "kubeconfig"`) {
 		t.Fatalf("err = %v", err)
@@ -383,7 +406,7 @@ func TestPreviewDeploy(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := setup(t, map[string]map[string]any{"secret/cd/clusters/test": clusterSecret})
+			e := setup(t, map[string]map[string]any{targetPath("test"): clusterSecret})
 			if tt.existing != nil {
 				writeNamespace(t, e, tt.existing)
 			}
@@ -444,12 +467,12 @@ func TestTeardown(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := setup(t, map[string]map[string]any{"secret/cd/clusters/test": clusterSecret})
+			e := setup(t, map[string]map[string]any{targetPath("preview"): clusterSecret})
 			if tt.existing != nil {
 				writeNamespace(t, e, tt.existing)
 			}
 			spec := Spec{Kind: "teardown", Type: "helm", TargetID: "preview", Helm: &HelmSpec{
-				ClusterSecret: "secret/cd/clusters/test", Namespace: "pr-app-42", Release: "app", Preview: true, Labels: previewLabels,
+				Namespace: "pr-app-42", Release: "app", Preview: true, Labels: previewLabels,
 			}}
 			err := e.run(t, spec)
 			if (err != nil) != tt.wantErr {
@@ -474,9 +497,9 @@ func TestTeardown(t *testing.T) {
 }
 
 func TestTeardownNeedsLabels(t *testing.T) {
-	e := setup(t, map[string]map[string]any{"secret/cd/clusters/test": clusterSecret})
+	e := setup(t, map[string]map[string]any{targetPath("preview"): clusterSecret})
 	writeNamespace(t, e, map[string]string{"anything": "x"})
-	spec := Spec{Kind: "teardown", Type: "helm", Helm: &HelmSpec{ClusterSecret: "secret/cd/clusters/test", Namespace: "pr-app-42", Release: "app", Preview: true}}
+	spec := Spec{Kind: "teardown", Type: "helm", TargetID: "preview", Helm: &HelmSpec{Namespace: "pr-app-42", Release: "app", Preview: true}}
 	if err := e.run(t, spec); err == nil {
 		t.Fatal("teardown without labels must fail, it would match any namespace")
 	}
@@ -486,21 +509,21 @@ func TestTeardownNeedsLabels(t *testing.T) {
 }
 
 var sshSecret = map[string]any{
-	"private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret-key-material\n-----END OPENSSH PRIVATE KEY-----",
-	"known_hosts": "vm.example.org ssh-ed25519 AAAAhostkey",
-	"user":        "ops",
+	"ssh_private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret-key-material\n-----END OPENSSH PRIVATE KEY-----",
+	"ssh_known_hosts": "vm.example.org ssh-ed25519 AAAAhostkey",
+	"ssh_user":        "ops",
 }
 
 func composeSpec() Spec {
 	return Spec{Kind: "deploy", Type: "compose", TargetID: "vm", Compose: &ComposeSpec{
-		Host: "vm.example.org", Dir: "/opt/app", SSHSecret: "secret/cd/ssh/vm",
+		Host: "vm.example.org", Dir: "/opt/app",
 		ComposeFile: "services:\n  web:\n    image: ${WEB_IMAGE}\n",
 		Env:         map[string]string{"WEB_IMAGE": "ghcr.io/org/web@sha256:aa", "API_IMAGE": "ghcr.io/org/api@sha256:bb"},
 	}}
 }
 
 func TestCompose(t *testing.T) {
-	secrets := map[string]map[string]any{"secret/cd/ssh/vm": sshSecret}
+	secrets := map[string]map[string]any{targetPath("vm"): sshSecret}
 	e := setup(t, secrets)
 	// Local dev path: a static token instead of Kubernetes auth, plus a namespace.
 	delete(e.vars, "SIMPLECD_VAULT_ROLE")
@@ -550,14 +573,14 @@ func TestCompose(t *testing.T) {
 }
 
 func TestComposeRejects(t *testing.T) {
-	noKH := map[string]any{"private_key": sshSecret["private_key"]}
+	noKH := map[string]any{"ssh_private_key": sshSecret["ssh_private_key"]}
 	tests := []struct {
 		name   string
 		secret map[string]any
 		mutate func(*ComposeSpec)
 		want   string
 	}{
-		{"missing known_hosts", noKH, func(*ComposeSpec) {}, `no key "known_hosts"`},
+		{"missing known_hosts", noKH, func(*ComposeSpec) {}, `no key "ssh_known_hosts"`},
 		{"newline in env value", sshSecret, func(c *ComposeSpec) { c.Env["X"] = "a\nEVIL=1" }, "contains a newline"},
 		{"relative dir", sshSecret, func(c *ComposeSpec) { c.Dir = "opt/app" }, "compose dir"},
 		{"dir with quote", sshSecret, func(c *ComposeSpec) { c.Dir = "/opt/a'pp" }, "compose dir"},
@@ -565,7 +588,7 @@ func TestComposeRejects(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := setup(t, map[string]map[string]any{"secret/cd/ssh/vm": tt.secret})
+			e := setup(t, map[string]map[string]any{targetPath("vm"): tt.secret})
 			spec := composeSpec()
 			tt.mutate(spec.Compose)
 			err := e.run(t, spec)
@@ -584,13 +607,12 @@ const sha = "0123456789abcdef0123456789abcdef01234567"
 func ansibleSpec() Spec {
 	return Spec{Kind: "deploy", Type: "ansible", TargetID: "prod", SHA: sha, Ansible: &AnsibleSpec{
 		RepoURL: "git@github.com:org/infra.git", Ref: sha, Playbook: "deploy/site.yml", Inventory: "inventories/prod",
-		CredentialsSecret: "secret/cd/ansible/prod",
-		ExtraVars:         map[string]any{"cd_sha": sha, "cd_images": map[string]any{"web": "ghcr.io/org/web@sha256:aa"}},
+		ExtraVars: map[string]any{"cd_sha": sha, "cd_images": map[string]any{"web": "ghcr.io/org/web@sha256:aa"}},
 	}}
 }
 
 func TestAnsible(t *testing.T) {
-	secrets := map[string]map[string]any{"secret/cd/ansible/prod": sshSecret}
+	secrets := map[string]map[string]any{targetPath("prod"): sshSecret}
 	e := setup(t, secrets)
 	if err := e.run(t, ansibleSpec()); err != nil {
 		t.Fatalf("run: %v\n%s", err, e.out.String())
@@ -641,7 +663,7 @@ func TestAnsible(t *testing.T) {
 }
 
 func TestAnsibleBranchFallsBackToOrigin(t *testing.T) {
-	e := setup(t, map[string]map[string]any{"secret/cd/ansible/prod": sshSecret})
+	e := setup(t, map[string]map[string]any{targetPath("prod"): sshSecret})
 	os.WriteFile(filepath.Join(e.fake, "missing-ref-release"), nil, 0o600)
 	spec := ansibleSpec()
 	spec.Ansible.Ref = "release"
@@ -655,7 +677,7 @@ func TestAnsibleBranchFallsBackToOrigin(t *testing.T) {
 }
 
 func TestAnsibleRejects(t *testing.T) {
-	noKH := map[string]any{"private_key": "k"}
+	noKH := map[string]any{"ssh_private_key": "k"}
 	tests := []struct {
 		name   string
 		secret map[string]any
@@ -664,13 +686,13 @@ func TestAnsibleRejects(t *testing.T) {
 	}{
 		{"playbook traversal", sshSecret, func(a *AnsibleSpec) { a.Playbook = "../../etc/site.yml" }, "inside the repository"},
 		{"absolute inventory", sshSecret, func(a *AnsibleSpec) { a.Inventory = "/etc/ansible/hosts" }, "inside the repository"},
-		{"ssh url without known_hosts", noKH, func(*AnsibleSpec) {}, "needs known_hosts"},
+		{"ssh url without known_hosts", noKH, func(*AnsibleSpec) {}, "ssh_known_hosts"},
 		{"file url", sshSecret, func(a *AnsibleSpec) { a.RepoURL = "file:///etc" }, "only https://"},
 		{"ref option", sshSecret, func(a *AnsibleSpec) { a.Ref = "--orphan" }, "ref"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := setup(t, map[string]map[string]any{"secret/cd/ansible/prod": tt.secret})
+			e := setup(t, map[string]map[string]any{targetPath("prod"): tt.secret})
 			spec := ansibleSpec()
 			tt.mutate(spec.Ansible)
 			err := e.run(t, spec)
@@ -685,7 +707,7 @@ func TestAnsibleRejects(t *testing.T) {
 }
 
 func TestAnsibleHTTPSWithoutKnownHosts(t *testing.T) {
-	e := setup(t, map[string]map[string]any{"secret/cd/ansible/prod": {"private_key": "k"}})
+	e := setup(t, map[string]map[string]any{targetPath("prod"): {"ssh_private_key": "k"}})
 	spec := ansibleSpec()
 	spec.Ansible.RepoURL = "https://github.com/org/infra.git"
 	if err := e.run(t, spec); err != nil {

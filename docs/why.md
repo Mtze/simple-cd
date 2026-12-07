@@ -47,7 +47,7 @@ simple-cd only deletes namespaces it created and labelled.
 Before a deploy, the dialog shows the diff of the Helm values or the Compose file against what runs now and asks for confirmation.
 
 **Secrets stay where they are.**
-Each deployment runs in its own short-lived Kubernetes Job that logs in to Vault with its service account and reads only the secrets of its target.
+A target agent at the cluster or VM, or a short-lived Kubernetes Job for push targets, logs in to Vault and reads only the secrets of its target.
 The server never sees them, and developers never need them.
 
 **Roles from the identity provider you already have.**

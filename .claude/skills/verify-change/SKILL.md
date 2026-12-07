@@ -30,7 +30,7 @@ make test-web                                # when web/ changed; CI also runs n
 bash cd-publish/test.sh                      # when cd-publish/ changed
 helm lint deploy/helm/simple-cd --set github.appID=1
 helm template ci deploy/helm/simple-cd --set github.appID=1 --set httpRoute.enabled=true \
-  --set 'httpRoute.parentRefs[0].name=public' --set registryAuth=true >/dev/null
+  --set 'httpRoute.parentRefs[0].name=public' >/dev/null
 ```
 
 Run the end-to-end test (the `e2e` skill) when the change touches the executor, the runner, Vault, the registry check, login, webhooks, the chart or `e2e/`.

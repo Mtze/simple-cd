@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Chart value `vault.tokenReview`: for a Vault outside the cluster it binds `system:auth-delegator` to the server's and the executor service accounts, so Vault can review their Kubernetes auth logins. The end-to-end test runs with it.
 - Live updates: the project page reloads its artifacts as soon as a new build arrives, through `GET /api/events` (Server-Sent Events) fed by Postgres `NOTIFY`, so it works across replicas. Polling stays as a fallback.
 - Pull request artifacts show the pull request title and link to the pull request. Renames arrive with the next `pull_request` webhook.
 - The artifact list shows each target as a small chip and has one **Deploy** menu per artifact instead of one button per target, so projects with many targets stay readable.
@@ -15,13 +16,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - MCP endpoint `POST /mcp` for coding agents such as Claude Code ([ADR 0012](docs/adr/0012-mcp-endpoint-with-keycloak-bearer-tokens.md), `docs/reference/mcp.md`): tools to read projects, targets, artifacts, plans, deployments and logs, and to deploy, release one's own lock and switch maintenance. It speaks MCP revisions `2026-07-28` and `2025-11-25`. Agents log in as a second, public Keycloak client; turn it on with `SIMPLECD_MCP_CLIENT_ID` (chart: `oidc.mcpClientID`), see `docs/admin/agents.md`. The user docs describe workflows for deploying, debugging and comparing targets with an agent. The development realm has the client `simple-cd-mcp`.
 - Target field `mcp: false` keeps agents from deploying, releasing locks or switching maintenance on that target.
 - Deployments started by an agent show `via MCP` next to the user.
+- Target agents ([ADR 0015](docs/adr/0015-target-agents-for-helm-and-compose.md), `docs/admin/target-agents.md`): `simple-cd-executor agent` runs at a Helm cluster or on a Compose VM, connects out to the server under `/agent/v1` (`docs/reference/agent-protocol.md`) with a Vault identity token, runs the deployments of exactly one target and reports its checks and install state. Targets set `agent: true`; Compose targets with an agent default `dir` to `/opt/simple-cd/<id>`. New tables in migration `004_agents.sql`.
+- Helm chart `deploy/helm/simple-cd-agent` for one Helm target agent; preview agents create their own `pr-*` namespaces and a `ValidatingAdmissionPolicy` holds them there (Kubernetes 1.30). The executor image now carries the Docker CLI and the Compose plugin, and release images report their version.
+- Compose target agents check the resolved Compose model against an allowlist policy before `docker compose up`; `SIMPLECD_AGENT_COMPOSE_ALLOW` pins exceptions by config hash.
+- Terraform modules `deploy/terraform/vault` and `deploy/terraform/target` set up Vault and every target ([ADR 0017](docs/adr/0017-setup-with-terraform-modules.md), `docs/admin/terraform.md`). Ansible collection `mtze.simple_cd` with the role `compose_agent` in `ansible/`.
+- Admin > Agents (`GET /api/admin/agents`) shows every target agent with host, version, last contact and checks. Target views get `agent` and `state` with drift; the target card shows the agent status and drift, and the deploy dialog warns when the agent is offline or a check failed. MCP `get_target` returns the same fields. Deployments carry the Helm `revision` a target agent reported.
+- Freeze switches in Vault (`secret/simple-cd/_freeze`, `secret/simple-cd/targets/<id>/_freeze`) stop deployments without the server.
+- The server asks Vault's `sys/health` every 30 seconds; `GET /api/me` and `GET /api/admin/agents` carry `vaultError` for platform admins while Vault does not answer.
+- An empty `SIMPLECD_EXECUTOR_IMAGE` (chart `executor.enabled: false`) runs the server with target agents only.
+- `simple-cd vault jwt-config` turns a cluster's `/openid/v1/jwks` into the PEM keys of a Vault JWT auth mount.
+- Release tags push both charts to `oci://ghcr.io/mtze/charts` (`simple-cd`, `simple-cd-agent`).
+- Chart value `networkPolicy` (off by default) limits the server pods' egress to DNS and the rules you list.
+- Every audit event is also printed as a JSON line on the server's stdout.
+- A deploy to a target whose target agent is offline gets `409 agent_offline`; auto-deploys and preview teardowns wait until it is back.
 
 ### Changed
 
+- **Breaking:** secrets left the target configuration ([ADR 0016](docs/adr/0016-secrets-only-in-vault-with-policy-per-reader.md)). `cluster`, `registryCredentials`, `ssh`, `ansible.credentials` and `values: vault:...` are removed; `simple-cd validate` names each one and its new place. Each target's secrets live in one Vault secret `secret/simple-cd/targets/<id>` with the keys `kubeconfig`, `values`, `registry_username`, `registry_password`, `ssh_private_key`, `ssh_known_hosts` and `ssh_user` (mount and prefix: `SIMPLECD_VAULT_KV_MOUNT`, `SIMPLECD_VAULT_PREFIX`, chart `vault.kvMount`, `vault.prefix`).
+- **Breaking:** Helm and Compose targets set `agent: true` or `push: true`. Push targets, and every Ansible target, need `defaults.push: true` or `projects.<owner/repo>.push: true`. Compose push targets keep `host`; targets with a target agent must not set it. The target id `default` is refused.
+- **Breaking:** the server reads its own secrets (`database_url`, `oidc_client_secret`, `github_private_key`, `github_webhook_secret`, `registry_auth`) from Vault at `secret/simple-cd/server` with the Kubernetes auth role `simple-cd-server` (`SIMPLECD_VAULT_SERVER_ROLE`, chart `vault.serverRole`). The chart has no Kubernetes Secret any more: the values `existingSecret` and `registryAuth` are removed. At start the server refuses a Vault token that could read a target's secret, a root token too.
+- **Breaking:** executor Jobs run in the namespace `simple-cd-executors` (chart `executor.namespace`, `SIMPLECD_JOB_NAMESPACE`) with one service account per push target, named like the target, so each Job reads only its own target's secret. `SIMPLECD_EXECUTOR_SERVICE_ACCOUNT` and the chart value `executor.serviceAccount` are removed. The chart's Role now lives in the executor namespace. The executor's Vault defaults are the auth mount `simple-cd-kubernetes` and the role `simple-cd-executor`.
 - The deploy plan carries a `digest`, and a deploy may send it instead of `confirm`. When someone deployed to the slot after the plan was made, the deploy fails with `409 plan_changed` and the new diff and digest. The deploy dialog uses it, so a confirmation always covers the diff the user saw.
 
 ### Security
 
+- Each executor Job and target agent reads only its own target's secret; this closes the known limit of one Vault role for all executor Jobs, also for Ansible `source: repo`.
+- `/agent/v1` accepts only Vault identity tokens with the audience `simple-cd-server`. A target agent checks every job against its installation (target, kind, namespace or directory, registries) and passes none of its own environment to `helm`, `kubectl` or `docker compose`; preview teardowns trust only labels the agent set itself.
 - `/mcp` accepts only Keycloak access tokens whose `azp` is the MCP client and whose `typ` is `Bearer`, never the session cookie or an ID token. Agents deploy only the plan they showed (by digest and with the artifact's commit and ref), never take over someone else's lock and release only their own; Claude Code asks the user before every change.
 
 ## [0.1.0] - 2026-11-20

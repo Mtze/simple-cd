@@ -1,0 +1,122 @@
+---
+- name: Check the required variables
+  ansible.builtin.assert:
+    that:
+      - simple_cd_target is defined
+      - simple_cd_target is match('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')
+      - simple_cd_server is defined and simple_cd_server is match('^https?://')
+      - simple_cd_vault_address is defined and simple_cd_vault_address is match('^https?://')
+      - simple_cd_registries is defined and simple_cd_registries is not string and simple_cd_registries | length > 0
+      - simple_cd_agent_version is defined and simple_cd_agent_version | string | length > 0
+      - simple_cd_compose_allow is not string
+    fail_msg: >-
+      Set simple_cd_target (a target id), simple_cd_server and simple_cd_vault_address (URLs),
+      simple_cd_registries (a non-empty list) and simple_cd_agent_version.
+    quiet: true
+
+- name: Check the AppRole credentials
+  ansible.builtin.assert:
+    that:
+      - simple_cd_role_id is defined and simple_cd_role_id | length > 0
+      - simple_cd_secret_id is defined and simple_cd_secret_id | length > 0
+    fail_msg: Set simple_cd_role_id and simple_cd_secret_id.
+    quiet: true
+  no_log: true
+
+- name: Install Docker
+  ansible.builtin.include_tasks: docker.yml
+  when: simple_cd_install_docker | bool
+
+- name: Create the target directory
+  ansible.builtin.file:
+    path: "{{ simple_cd_dir }}"
+    state: directory
+    mode: "0750"
+
+- name: Write the AppRole file
+  ansible.builtin.copy:
+    dest: "{{ simple_cd_approle_file }}"
+    content: |
+      role_id={{ simple_cd_role_id }}
+      secret_id={{ simple_cd_secret_id }}
+    owner: "{{ simple_cd_approle_owner }}"
+    mode: "0600"
+  no_log: true
+  register: _simple_cd_approle
+
+- name: Look for the Docker config
+  ansible.builtin.stat:
+    path: "{{ simple_cd_docker_config }}"
+  register: _simple_cd_docker_config
+
+- name: Compute the container settings
+  vars:
+    mounts: >-
+      {{ ['/var/run/docker.sock:/var/run/docker.sock',
+          simple_cd_dir ~ ':' ~ simple_cd_dir,
+          simple_cd_approle_file ~ ':/run/approle:ro']
+         + ([simple_cd_docker_config ~ ':/root/.docker/config.json:ro'] if _simple_cd_docker_config.stat.exists else [])
+         + ([simple_cd_ca_file ~ ':/run/ca.pem:ro'] if simple_cd_ca_file else []) }}
+    env: >-
+      {{ {'SIMPLECD_AGENT_SERVER': simple_cd_server,
+          'VAULT_ADDR': simple_cd_vault_address,
+          'SIMPLECD_AGENT_VAULT_AUTH': 'approle:simple-cd-approle:/run/approle',
+          'SIMPLECD_AGENT_REGISTRIES': simple_cd_registries | join(','),
+          'SIMPLECD_AGENT_DIR': simple_cd_dir,
+          'SIMPLECD_VAULT_KV_MOUNT': simple_cd_vault_kv_mount,
+          'SIMPLECD_VAULT_PREFIX': simple_cd_vault_prefix}
+         | combine({'SIMPLECD_AGENT_CA_FILE': '/run/ca.pem'} if simple_cd_ca_file else {})
+         | combine({'SIMPLECD_AGENT_COMPOSE_ALLOW': simple_cd_compose_allow | join(',')} if simple_cd_compose_allow else {}) }}
+  ansible.builtin.set_fact:
+    _simple_cd_container: "simple-cd-agent-{{ simple_cd_target }}"
+    _simple_cd_image: "{{ simple_cd_agent_image }}:{{ simple_cd_agent_version }}"
+    _simple_cd_args: >-
+      {{ ['--user=0:0', '--restart=unless-stopped']
+         + mounts | map('regex_replace', '^', '--volume=') | list
+         + env.items() | map('join', '=') | map('regex_replace', '^', '--env=') | list }}
+
+# Ansible replaces files by rename and a single-file bind mount keeps the old inode,
+# so a new secret-id or Docker config only reaches the agent through a new container.
+# The checksums stand in for the file contents, which never go into the label.
+- name: Compute the configuration hash
+  ansible.builtin.set_fact:
+    _simple_cd_hash: >-
+      {{ (_simple_cd_args + [_simple_cd_image, _simple_cd_approle.checksum,
+          _simple_cd_docker_config.stat.checksum | default('')]) | to_json | hash('sha256') }}
+
+- name: Read the running agent container  # noqa: jinja[invalid] the Go template is marked unsafe
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --format
+      - !unsafe '{{.State.Running}} {{index .Config.Labels "simple-cd.config-hash"}}'
+      - "{{ _simple_cd_container }}"
+  register: _simple_cd_inspect
+  changed_when: false
+  failed_when: false
+
+- name: Replace the agent container
+  when: _simple_cd_inspect.stdout != 'true ' ~ _simple_cd_hash
+  block:
+    # Pull before the old container goes away, so a failed pull leaves it running.
+    - name: Pull the agent image
+      ansible.builtin.shell:
+        cmd: docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull "$IMAGE"
+      environment:
+        IMAGE: "{{ _simple_cd_image }}"
+      changed_when: false
+
+    - name: Remove the old agent container
+      ansible.builtin.command:
+        argv: [docker, rm, --force, "{{ _simple_cd_container }}"]
+      when: _simple_cd_inspect.rc == 0
+      changed_when: true
+
+    - name: Start the agent container
+      ansible.builtin.command:
+        argv: >-
+          {{ ['docker', 'run', '--detach', '--name=' ~ _simple_cd_container,
+              '--label=simple-cd.config-hash=' ~ _simple_cd_hash]
+             + _simple_cd_args + [_simple_cd_image, 'agent'] }}
+      changed_when: true

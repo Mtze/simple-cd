@@ -8,3 +8,4 @@ nodes:
       - {containerPort: 30080, hostPort: 18080, listenAddress: 127.0.0.1} # simple-cd
       - {containerPort: 30081, hostPort: 18081, listenAddress: 127.0.0.1} # Keycloak
       - {containerPort: 30082, hostPort: 18082, listenAddress: 127.0.0.1} # fake GitHub
+      - {containerPort: 30083, hostPort: 18083, listenAddress: 127.0.0.1} # Vault, for Terraform

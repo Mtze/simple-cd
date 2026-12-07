@@ -170,9 +170,9 @@ Deployment statuses:
 | Status | Meaning |
 |---|---|
 | `pending` | waiting for the worker to start the executor (usually a few seconds) |
-| `running` | the executor Job runs |
+| `running` | the executor runs, in a Job or in the target agent |
 | `succeeded` | the executor finished without error |
-| `failed` | the executor failed, could not start, or its Job disappeared |
+| `failed` | the executor failed, could not start, its Job disappeared, or the target agent refused or lost the job |
 | `timed_out` | the deployment ran longer than the target's job timeout (default 30 minutes) |
 
 GitHub mirrors the status on the commit: `in_progress` while it runs, then `success`, `failure` or `error`.

@@ -24,5 +24,8 @@ The [design record](../design.md) (German) holds the discussion that led to them
 | [0010](0010-gateway-api-httproute.md) | Gateway API HTTPRoute instead of Ingress | Accepted |
 | [0011](0011-live-updates-postgres-notify.md) | Live UI updates through Postgres NOTIFY and Server-Sent Events | Accepted |
 | [0012](0012-mcp-endpoint-with-keycloak-bearer-tokens.md) | MCP endpoint in the server with Keycloak bearer tokens | Accepted |
+| [0015](0015-target-agents-for-helm-and-compose.md) | Target agents for Helm and Compose targets | Accepted |
+| [0016](0016-secrets-only-in-vault-with-policy-per-reader.md) | Secrets only in Vault, one policy per reader | Accepted |
+| [0017](0017-setup-with-terraform-modules.md) | Setup with Terraform modules | Accepted |
 
 New records use the next number and the same sections: Status, Date, Context, Decision, Consequences.

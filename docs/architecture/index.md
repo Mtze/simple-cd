@@ -21,51 +21,57 @@ The reasons behind the design are in the [design record](../design.md) (German) 
 - **Stateless servers, state in Postgres.** Any replica serves any request; one elected replica does the background work.
 - **Configuration in Git, state in the database.** The target configuration says what a target is; Postgres says what state it is in.
 - **Provenance from GitHub.** Repository, commit, source and pull request come from the GitHub App, never from files the workflow writes.
-- **Secrets never pass through the server.** Each deployment runs in its own Kubernetes Job that reads its secrets from Vault itself.
+- **Secrets never pass through the server.** A target agent at the target, or an executor Job for a push target, reads the target's secrets from Vault itself. Each reader's Vault policy covers only its own target.
 - **Few dependencies.** Kubernetes, Vault, GitHub and registries are reached over plain HTTP.
 
 ## Components
 
-simple-cd consists of five own subsystems: the **simple-cd Console** in the browser, the **simple-cd Server**, the **simple-cd Executor** that runs once per deployment, the **simple-cd Database** and the **cd-publish Action** that runs in the workflows of each project.
-Two component diagrams show them: one for the server, one for the executor and the action.
+simple-cd consists of six own subsystems: the **simple-cd Console** in the browser, the **simple-cd Server**, the **simple-cd Executor** that runs one deployment, the **simple-cd Target Agent** that runs the deployments of one target at the target, the **simple-cd Database** and the **cd-publish Action** that runs in the workflows of each project.
+Two component diagrams show them: one for the server, one for the executor, the target agent and the action.
 
 ### Server
 
 ![UML component diagram of the simple-cd Server](uml/components-server.svg)
 
-### Executor and cd-publish
+### Executor, target agent and cd-publish
 
-![UML component diagram of the simple-cd Executor and the cd-publish Action](uml/components-executor.svg)
+![UML component diagram of the simple-cd Executor, the simple-cd Target Agent and the cd-publish Action](uml/components-executor.svg)
+
+The executor runs in two ways: as a Kubernetes Job next to the server for push targets, or inside the target agent's process for targets with a target agent.
 
 ### Components and services
 
 | Component | Provides | Uses |
 |---|---|---|
 | Delivery API | Delivery Service | Session Service, Delivery Rules Service, Job Control Service, Persistence Service (read-only views) |
-| Session Manager | Session Service | Authentication Service, Persistence Service |
+| Session Manager | Session Service | Authentication Service, Identity Token Service (target agent tokens), Persistence Service |
 | Artifact Intake | Webhook Service | Delivery Rules Service, Repository Content Service, Registry Service, Persistence Service |
 | Delivery Rules | Delivery Rules Service | Registry Service, Persistence Service |
 | Deployment Scheduler | | Delivery Rules Service, Job Control Service, Deployment Status Service, Persistence Service |
-| Job Launcher | Job Control Service | Workload Service |
+| Job Launcher | Job Control Service, Agent Job Service | Workload Service, Persistence Service |
 | simple-cd Console | | Delivery Service, Authentication Service |
 | Coding Agent (external, any MCP client) | | Delivery Service, Authentication Service |
 | simple-cd Database | Persistence Service | |
+| Job Runner (in the target agent) | | Agent Job Service, Identity Token Service, Execution Service |
+| simple-cd Executor | Execution Service | |
 | Secret Loader | Secret Access Service | Secret Service |
 | Helm Deployer | | Secret Access Service, Registry Service, Release Service |
 | Compose Deployer | | Secret Access Service, Compose Host Service |
 | Ansible Deployer | | Secret Access Service, Repository Content Service, Managed Host Service |
 | cd-publish Action | | Artifact Upload Service |
 
-External subsystems: **GitHub** provides the Webhook calls, Repository Content, Deployment Status and Artifact Upload Services; **Keycloak Identity Provider** the Authentication Service; **HashiCorp Vault** the Secret Service; **OCI Registry** the Registry Service; **Kubernetes Control Plane** the Workload Service; **Target Cluster**, **Compose Host** and **Managed Hosts** the Release, Compose Host and Managed Host Services.
+External subsystems: **GitHub** provides the Webhook calls, Repository Content, Deployment Status and Artifact Upload Services; **Keycloak Identity Provider** the Authentication Service; **HashiCorp Vault** the Secret and Identity Token Services; **OCI Registry** the Registry Service; **Kubernetes Control Plane** the Workload Service; **Target Cluster**, **Compose Host** and **Managed Hosts** the Release, Compose Host and Managed Host Services.
 
-Persistence and the Registry Service attach to the server border in the diagram because several components use them; the table lists the actual users.
-In code the components map to packages: Delivery API `internal/api`, Session Manager `internal/auth`, Artifact Intake `internal/ingest` and `internal/github`, Delivery Rules `internal/core` and `internal/config`, Deployment Scheduler `internal/worker`, Job Launcher `internal/runner`, simple-cd Database `internal/store` with its migrations, the executor `internal/executor`.
+Persistence, the Registry Service and the Identity Token Service attach to the server border in the diagram because several components use them; the table lists the actual users.
+The server uses Vault for the public keys that check target agents' identity tokens, for `sys/health` and, once at start, for its own secrets at `secret/simple-cd/server` (database URL, OIDC client secret, GitHub App key and webhook secret); it reads no target secret and refuses to start when its token could.
+In code the components map to packages: Delivery API `internal/api`, Session Manager `internal/auth`, Artifact Intake `internal/ingest` and `internal/github`, Delivery Rules `internal/core` and `internal/config`, Deployment Scheduler `internal/worker`, Job Launcher `internal/runner` (the Agent Job Service is `internal/runner/agent.go` with the `/agent/v1` routes in `internal/api/agent.go`), simple-cd Database `internal/store` with its migrations, the executor `internal/executor`, the target agent `internal/agent` with the protocol types in `internal/agentapi`, the Vault client `internal/vault`.
 
 ### Rules the diagrams imply
 
 - Only the Delivery Rules decide whether a deployment may start. The API, the intake and the scheduler ask them; none of them writes deployments, locks or previews directly.
-- The Database belongs to the server. The executor never touches it; it only reports through its exit code and its log.
-- The server never reads target secrets. The Secret Loader in each executor Job is the only reader of the Secret Service.
+- The Database belongs to the server. The executor and the target agent never touch it; the executor reports through its exit code and its log, the target agent through the Agent Job Service.
+- The server never reads target secrets. The Secret Loader, in an executor Job or in a target agent, is the only reader of the Secret Service.
+- A target agent only connects out. It takes only jobs of the target in its Vault identity token and checks each job against its own installation before it runs it.
 - Provenance (repository, commit, source, pull request) enters only through the Webhook and Repository Content Services, never through `deploy.json`.
 - Each service has one provider. When a second component needs data another one owns, it uses that owner's service.
 
@@ -80,15 +86,16 @@ In code the components map to packages: Delivery API `internal/api`, Session Man
 | Web Browser | simple-cd Console | React 19, embedded in the server binary and served by it |
 | Developer Machine | Coding Agent | Claude Code or another MCP client, logs in as the public Keycloak client `simple-cd-mcp` |
 | Delivery Cluster, pod `simple-cd` | simple-cd Server | Go 1.27, distroless, `:8080`, 2 or more replicas behind a Service and an HTTPRoute on the platform's Gateway, service account `simple-cd` |
-| Delivery Cluster, pod `simple-cd-executor` Job | simple-cd Executor | one Job per deployment in the same namespace, service account `simple-cd-executor` without Kubernetes permissions |
+| Delivery Cluster, pod `simple-cd-executor` Job | simple-cd Executor | one Job per push deployment in the namespace `simple-cd-executors`, as the service account named like the target, without Kubernetes permissions. Not deployed when the server runs with target agents only. |
 | Delivery Cluster, API Server | Kubernetes Control Plane | creates and watches the executor Jobs |
 | PostgreSQL | simple-cd Database | PostgreSQL 18, operated outside the chart (managed service or an operator such as CloudNativePG) |
 | Keycloak | Keycloak Identity Provider | confidential client with PKCE for the server, public client with PKCE for MCP clients |
-| Vault | HashiCorp Vault | Kubernetes auth method, KV v2 |
+| Vault | HashiCorp Vault | KV v2, Kubernetes auth for executor Jobs, JWT and AppRole auth for target agents, identity tokens; set up by the Terraform modules in `deploy/terraform` |
 | github.com | GitHub | GitHub App with webhooks |
 | GitHub Actions Runner | cd-publish Action | runs in each project's workflow |
 | Registry | OCI Registry | GHCR or any OCI registry |
-| Target Cluster, Compose VM, Managed Hosts | deployment targets | reached with credentials from Vault |
+| Target Cluster, Compose VM, Managed Hosts | push targets | reached by executor Jobs with credentials from Vault |
+| Target Cluster or Compose VM with a target agent | simple-cd Target Agent | Helm: pod `simple-cd-agent` in the namespace `simple-cd-agent-<id>`, chart `simple-cd-agent`. Compose: container `simple-cd-agent-<id>` with the Docker socket. Outbound HTTPS only. |
 
 ### Paths
 
@@ -111,9 +118,14 @@ In code the components map to packages: Delivery API `internal/api`, Session Man
 | executor Job to Target Cluster | Release Service | HTTPS :6443 (`helm`, `kubectl`) |
 | executor Job to Compose VM | Compose Host Service | SSH :22, host key checked |
 | executor Job to Managed Hosts | Managed Host Service | SSH :22, host key checked |
+| target agent to `simple-cd` pod | Agent Job Service | HTTPS :443 through the Gateway, SSE stream and `POST` under `/agent/v1` with a Vault identity token |
+| target agent to Vault | Secret, Identity Token Service | HTTPS :8200 |
+| target agent to Registry | Registry Service | HTTPS, OCI (`helm pull`, `docker compose pull`) |
+| `simple-cd` pod to Vault | Secret, Identity Token Service | HTTPS :8200, Kubernetes auth and `secret/simple-cd/server` at start, OIDC discovery, public keys and `sys/health`; no target secrets |
 
-Each pod mounts the target configuration from a ConfigMap and its own settings from a Secret.
-The `simple-cd` service account may only manage Jobs and read pods and logs in its namespace.
+The `simple-cd` pod mounts the target configuration from a ConfigMap and reads its own secrets from Vault; the chart has no Secret.
+The `simple-cd` service account may only manage Jobs, read their pods and logs, and read service accounts in `simple-cd-executors`.
+With `networkPolicy.enabled` the chart restricts the server's egress to DNS and the rules in `networkPolicy.egress`.
 
 ## More diagrams
 
@@ -121,8 +133,8 @@ The `simple-cd` service account may only manage Jobs and read pods and logs in i
 |---|---|
 | [Object model](data-model.md) | UML class diagram of the application domain, plus how it is stored |
 | [Service specifications](services.md) | Delivery Service, Webhook Service and Delivery Rules Service as UML interfaces |
-| [Flows](flows.md) | sequence diagrams of artifact ingestion and a manual deploy, activity diagram of the preview lifecycle |
-| [State machines](states.md) | deployment status and target status |
+| [Flows](flows.md) | sequence diagrams of artifact ingestion and a manual deploy (push and target agent), activity diagram of the preview lifecycle |
+| [State machines](states.md) | deployment status, target agent job and target status |
 
 ## Editing diagrams
 

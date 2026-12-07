@@ -29,37 +29,12 @@ func (x *executor) ansibleDeploy(ctx context.Context, a *AnsibleSpec) error {
 	}
 
 	x.logf("==> Reading Ansible credentials")
-	data, err := x.vault.read(ctx, a.CredentialsSecret)
+	keyFile, khFile, user, err := x.sshCredentials(ctx, false)
 	if err != nil {
 		return err
 	}
-	key, err := secretString(data, a.CredentialsSecret, "private_key", true)
-	if err != nil {
-		return err
-	}
-	knownHosts, err := secretString(data, a.CredentialsSecret, "known_hosts", false)
-	if err != nil {
-		return err
-	}
-	user, err := secretString(data, a.CredentialsSecret, "user", false)
-	if err != nil {
-		return err
-	}
-	if user != "" && !safeUser.MatchString(user) {
-		return fmt.Errorf("vault secret %q: key \"user\" is not a valid user name", a.CredentialsSecret)
-	}
-	if sshURL && knownHosts == "" {
-		return fmt.Errorf("cloning %q over ssh needs known_hosts in vault secret %q", a.RepoURL, a.CredentialsSecret)
-	}
-	keyFile, err := x.writeSecret("ssh_key", []byte(withNewline(key)))
-	if err != nil {
-		return err
-	}
-	khFile := ""
-	if knownHosts != "" {
-		if khFile, err = x.writeSecret("known_hosts", []byte(withNewline(knownHosts))); err != nil {
-			return err
-		}
+	if sshURL && khFile == "" {
+		return fmt.Errorf("cloning %q over ssh needs the key ssh_known_hosts in vault secret %q", a.RepoURL, x.opts.Layout.Target(x.spec.TargetID))
 	}
 
 	checkout, err := os.MkdirTemp("", "ansible-")

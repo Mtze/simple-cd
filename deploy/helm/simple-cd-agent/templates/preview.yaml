@@ -1,0 +1,116 @@
+{{- if .Values.previews }}
+{{- $name := printf "simple-cd-preview-agent-%s" .Release.Namespace }}
+{{- /* toJson gives a double-quoted string that CEL reads as the same literal. */}}
+{{- $id := include "simple-cd-agent.targetID" . | toJson }}
+{{- $level := .Values.previewPodSecurity }}
+{{- if not (has $level (list "privileged" "baseline" "restricted")) }}
+{{- fail (printf "previewPodSecurity must be privileged, baseline or restricted, not %q" $level) }}
+{{- end }}
+# A preview chart is code from a pull request that Helm applies as the agent, so the
+# agent gets no cluster-wide admin. It creates a pr-* namespace and binds itself to
+# admin there; the admission policy below keeps it inside its own preview namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  labels: {{- include "simple-cd-agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, watch, create, delete]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [create]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    verbs: [bind]
+    resourceNames: [admin]
+  # Rancher's admission webhook refuses a namespace with Pod Security labels unless the
+  # creator may updatepsa on projects. Without Rancher the rule does nothing.
+  - apiGroups: [management.cattle.io]
+    resources: [projects]
+    verbs: [updatepsa]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels: {{- include "simple-cd-agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: simple-cd-agent
+    namespace: {{ .Release.Namespace }}
+---
+# The RBAC above lets the agent bind itself to admin in any namespace; this policy carries
+# the security. The agent checks at start that a dry-run RoleBinding in its own namespace fails.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels: {{- include "simple-cd-agent.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      # "*/*" covers resources and subresources; together with "*" the API server refuses it.
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        resources: ["*/*"]
+        operations: [CREATE, UPDATE, DELETE, CONNECT]
+  matchConditions:
+    - name: is-this-agent
+      expression: request.userInfo.username == {{ printf "system:serviceaccount:%s:simple-cd-agent" .Release.Namespace | toJson }}
+  variables:
+    - name: target
+      expression: {{ $id | squote }}
+    - name: isNamespace
+      expression: request.resource.group == '' && request.resource.resource == 'namespaces' && request.?subResource.orValue('') == ''
+    - name: isReview
+      expression: request.resource.group in ['authorization.k8s.io', 'authentication.k8s.io']
+    - name: nsTarget
+      expression: >-
+        namespaceObject == null ? '' : namespaceObject.metadata.?labels[?'cd/target'].orValue('')
+  validations:
+    - expression: >-
+        !variables.isNamespace || request.operation != 'CREATE' || (
+          object.metadata.name.startsWith('pr-') &&
+          object.metadata.?labels[?'cd/managed'].orValue('') == 'true' &&
+          object.metadata.?labels[?'cd/target'].orValue('') == variables.target &&
+          object.metadata.?labels[?'pod-security.kubernetes.io/enforce'].orValue('') == {{ $level | toJson }})
+      messageExpression: >-
+        'preview agent ' + variables.target + ' may only create namespaces named pr-* with labels cd/managed=true, cd/target=' +
+        variables.target + ' and pod-security.kubernetes.io/enforce=' + {{ $level | toJson }}
+    - expression: >-
+        !variables.isNamespace || request.operation != 'DELETE' ||
+        (oldObject.metadata.name.startsWith('pr-') &&
+         oldObject.metadata.?labels[?'cd/target'].orValue('') == variables.target)
+      messageExpression: "'preview agent ' + variables.target + ' may only delete its own preview namespaces'"
+    - expression: "!variables.isNamespace || request.operation in ['CREATE', 'DELETE']"
+      message: preview agents may not change namespaces
+    # pr-* as well as the label, so a label someone else puts on a namespace is not enough.
+    - expression: >-
+        variables.isNamespace || variables.isReview ||
+        (request.namespace.startsWith('pr-') && variables.nsTarget == variables.target)
+      messageExpression: >-
+        'preview agent ' + variables.target + ' may only write in pr-* namespaces labelled cd/target=' + variables.target
+    - expression: >-
+        request.resource.group != 'rbac.authorization.k8s.io' || request.resource.resource != 'rolebindings' ||
+        request.operation == 'DELETE' ||
+        object.?subjects.orValue([]).all(s, s.kind == 'ServiceAccount' &&
+          (s.?namespace.orValue('') == request.namespace ||
+           (s.name == 'simple-cd-agent' && s.?namespace.orValue('') == {{ .Release.Namespace | toJson }})))
+      message: preview role bindings may only name service accounts of the same namespace or the agent itself
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  labels: {{- include "simple-cd-agent.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+{{- end }}

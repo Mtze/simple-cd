@@ -30,6 +30,12 @@ func TestKubeRunner(t *testing.T) {
 		w.WriteHeader(201)
 		w.Write([]byte(`{}`))
 	})
+	mux.HandleFunc("GET /api/v1/namespaces/cd/serviceaccounts/app-test", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{}`))
+	})
+	mux.HandleFunc("GET /api/v1/namespaces/cd/serviceaccounts/", func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
 	mux.HandleFunc("GET /apis/batch/v1/namespaces/cd/jobs/simple-cd-7", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(status))
 	})
@@ -52,8 +58,12 @@ func TestKubeRunner(t *testing.T) {
 	os.WriteFile(tokenFile, []byte("tok\n"), 0o600)
 
 	k := &Kube{Host: srv.URL, Namespace: "cd", TokenFile: tokenFile, HTTP: srv.Client(), Image: "exec:1", AnsibleImage: "exec-ansible:1",
-		ServiceAccount: "simple-cd-executor", Env: map[string]string{"VAULT_ADDR": "https://vault"}}
-	job := Job{Name: JobName(7), Spec: executor.Spec{DeploymentID: 7, Type: "helm"}, Timeout: 10 * time.Minute}
+		Env: map[string]string{"VAULT_ADDR": "https://vault"}}
+	job := Job{Name: JobName(7), Spec: executor.Spec{DeploymentID: 7, Type: "helm", TargetID: "other"}, Timeout: 10 * time.Minute}
+	if err := k.Start(ctx, job); err == nil || !strings.Contains(err.Error(), "service account other is missing") || created != nil {
+		t.Fatalf("missing service account: %v, created %v", err, created)
+	}
+	job.Spec.TargetID = "app-test"
 	if err := k.Start(ctx, job); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +72,7 @@ func TestKubeRunner(t *testing.T) {
 	c := pod["containers"].([]any)[0].(map[string]any)
 	sc := c["securityContext"].(map[string]any)
 	if spec["activeDeadlineSeconds"].(float64) != 600 || spec["backoffLimit"].(float64) != 0 || c["image"] != "exec:1" ||
-		sc["readOnlyRootFilesystem"] != true || pod["serviceAccountName"] != "simple-cd-executor" {
+		sc["readOnlyRootFilesystem"] != true || pod["serviceAccountName"] != "app-test" {
 		t.Fatalf("manifest = %v", created)
 	}
 	envJSON, _ := json.Marshal(c["env"])

@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -173,6 +175,12 @@ func (s *Store) Audit(ctx context.Context, actor, action, object string, details
 		details = map[string]any{}
 	}
 	_, err := s.db.Exec(ctx, `INSERT INTO audit_events (actor, action, object, details) VALUES ($1,$2,$3,$4)`, actor, action, object, details)
+	if err == nil {
+		// A copy outside the database, so a compromised server cannot erase it.
+		// shortcut: inside a transaction that rolls back the line stays, read it as "attempted".
+		line, _ := json.Marshal(map[string]any{"audit": action, "actor": actor, "object": object, "details": details, "at": time.Now().UTC()})
+		fmt.Fprintln(os.Stdout, string(line))
+	}
 	return err
 }
 

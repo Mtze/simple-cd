@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Mtze/simple-cd/internal/agentapi"
 	"github.com/Mtze/simple-cd/internal/auth"
 	"github.com/Mtze/simple-cd/internal/config"
 	"github.com/Mtze/simple-cd/internal/core"
@@ -45,15 +46,22 @@ type Server struct {
 	Ingest        *ingest.Ingester
 	Runner        runner.Runner
 	WebhookSecret []byte
-	BaseURL       string // public URL, used for the Origin check and HSTS
-	UI            fs.FS  // built UI; nil serves a placeholder
-	Events        *Hub   // change events for /api/events
-	ClientID      string // OIDC client that holds the roles, for /api/admin/roles
-	Issuer        string // OIDC issuer, for the link to the Keycloak admin console and the MCP metadata
-	MCPClientID   string // Keycloak client of MCP clients; empty turns /mcp off
+	BaseURL       string          // public URL, used for the Origin check and HSTS
+	UI            fs.FS           // built UI; nil serves a placeholder
+	Events        *Hub            // change events for /api/events
+	ClientID      string          // OIDC client that holds the roles, for /api/admin/roles
+	Issuer        string          // OIDC issuer, for the link to the Keycloak admin console and the MCP metadata
+	MCPClientID   string          // Keycloak client of MCP clients; empty turns /mcp off
+	Agents        AgentVerifier   // checks target agents' identity tokens; nil refuses every agent
+	Wakes         *Wakes          // wakes this replica's agent streams on new jobs
+	Shutdown      context.Context // ends agent streams, which http.Server.Shutdown does not
+	NoPush        bool            // no push runner: push targets are a configuration error
 }
 
 func (s *Server) Handler() http.Handler {
+	if s.Wakes == nil {
+		s.Wakes = &Wakes{}
+	}
 	mux := http.NewServeMux()
 	api := http.NewServeMux()
 
@@ -74,9 +82,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/admin/audit", s.admin(s.audit))
 	api.HandleFunc("GET /api/admin/previews", s.admin(s.allPreviews))
 	api.HandleFunc("GET /api/admin/roles", s.admin(s.roles))
+	api.HandleFunc("GET /api/admin/agents", s.admin(s.agents))
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeError(w, 404, "not_found", "not found") })
 	mux.Handle("/api/", noStore(s.csrf(s.Auth.Middleware(api))))
 	mux.Handle("/mcp", noStore(s.mcp(api)))
+	mux.Handle(agentapi.Path+"/", noStore(s.agentRoutes()))
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource", s.protectedResource)
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", s.protectedResource)
 
@@ -185,6 +195,8 @@ func fail(w http.ResponseWriter, err error) {
 		writeError(w, 400, "bad_request", err.Error())
 	case errors.Is(err, core.ErrMaintenance):
 		writeError(w, 409, "maintenance", err.Error())
+	case errors.Is(err, core.ErrAgentOffline):
+		writeError(w, 409, "agent_offline", err.Error())
 	case errors.Is(err, core.ErrSlotBusy):
 		writeError(w, 409, "slot_busy", "a deployment is already running here")
 	case errors.As(err, &le):
@@ -219,6 +231,18 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"user": u, "isAdmin": u.IsAdmin()}
 	if err := s.Config.LastError(); err != nil && u.IsAdmin() {
 		out["configError"] = err.Error()
+	} else if s.NoPush && u.IsAdmin() {
+		for _, t := range s.Config.Get().Targets {
+			if t.Push || t.Type == config.TypeAnsible {
+				out["configError"] = "target " + t.ID + " is a push target, but this server deploys through target agents only (SIMPLECD_EXECUTOR_IMAGE is empty)"
+				break
+			}
+		}
+	}
+	if s.Core.VaultDown != nil && u.IsAdmin() {
+		if msg := s.Core.VaultDown(); msg != "" {
+			out["vaultError"] = msg
+		}
 	}
 	writeJSON(w, 200, out)
 }

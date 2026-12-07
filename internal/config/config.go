@@ -76,10 +76,15 @@ type Defaults struct {
 	ArtifactRetention   Duration `yaml:"artifactRetention"`
 	KeepBranchArtifacts int      `yaml:"keepBranchArtifacts"`
 	Registries          []string `yaml:"registries"`
+	// Push allows targets without a target agent (push: true and every
+	// Ansible target). Their executor Jobs start in the server's cluster, so a
+	// compromised server could reach their secrets; agent targets avoid that.
+	Push bool `yaml:"push"`
 }
 
 type Project struct {
 	Registries []string `yaml:"registries"`
+	Push       *bool    `yaml:"push"` // overrides defaults.push for this project
 }
 
 type Target struct {
@@ -94,22 +99,46 @@ type Target struct {
 	AutoDeploy   *AutoDeploy `yaml:"autoDeploy"`
 	MCP          *bool       `yaml:"mcp"` // false refuses changes through MCP; nil means allowed
 
+	// How deployments reach the target: a target agent at the target, or an
+	// executor Job next to the server. Helm and Compose targets set exactly
+	// one; Ansible targets are always push.
+	Agent bool `yaml:"agent"`
+	Push  bool `yaml:"push"`
+
 	// helm
-	Cluster             string    `yaml:"cluster"`
-	Namespace           string    `yaml:"namespace"`
-	Release             string    `yaml:"release"`
-	Values              ValuesRef `yaml:"values"`
-	RegistryCredentials string    `yaml:"registryCredentials"`
-	Preview             bool      `yaml:"preview"`
-	PreviewTTL          *Duration `yaml:"previewTTL"`
+	Namespace  string    `yaml:"namespace"`
+	Release    string    `yaml:"release"`
+	Values     Values    `yaml:"values"` // inline; secret values are the key "values" in Vault
+	Preview    bool      `yaml:"preview"`
+	PreviewTTL *Duration `yaml:"previewTTL"`
 
 	// compose
-	Host string `yaml:"host"`
-	SSH  string `yaml:"ssh"`
-	Dir  string `yaml:"dir"`
+	Host string `yaml:"host"` // push only
+	Dir  string `yaml:"dir"`  // default /opt/simple-cd/<id> with an agent
+
+	// Removed secret references. They stay in the struct so that validation
+	// can say where each secret lives now instead of "unknown key".
+	OldCluster  string `yaml:"cluster"`
+	OldRegistry string `yaml:"registryCredentials"`
+	OldSSH      string `yaml:"ssh"`
 
 	// ansible
 	Ansible *AnsibleTarget `yaml:"ansible"`
+}
+
+// Values are inline Helm values. A scalar is the removed "vault:" reference.
+type Values map[string]any
+
+func (v *Values) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		return fmt.Errorf("line %d: values: vault references were removed; store the YAML as the key values of the Vault secret secret/simple-cd/targets/<id>", n.Line)
+	}
+	var m map[string]any
+	if err := n.Decode(&m); err != nil {
+		return err
+	}
+	*v = m
+	return nil
 }
 
 type AutoDeploy struct {
@@ -122,21 +151,7 @@ type AnsibleTarget struct {
 	Ref         string `yaml:"ref"`
 	Playbook    string `yaml:"playbook"`
 	Inventory   string `yaml:"inventory"`
-	Credentials string `yaml:"credentials"`
-}
-
-// ValuesRef is either a Vault reference ("vault:secret/...") or inline values.
-type ValuesRef struct {
-	Vault  string
-	Inline map[string]any
-}
-
-func (v *ValuesRef) UnmarshalYAML(n *yaml.Node) error {
-	if n.Kind == yaml.ScalarNode {
-		v.Vault = n.Value
-		return nil
-	}
-	return n.Decode(&v.Inline)
+	Credentials string `yaml:"credentials"` // removed, see Target.OldCluster
 }
 
 // Parse decodes and validates a configuration. Unknown keys are errors so
@@ -184,6 +199,9 @@ func (c *Config) applyDefaults() {
 		if t.Type == TypeHelm && t.Release == "" {
 			t.Release = repoName(t.Project)
 		}
+		if t.Type == TypeCompose && t.Agent && t.Dir == "" {
+			t.Dir = "/opt/simple-cd/" + t.ID
+		}
 	}
 }
 
@@ -223,6 +241,11 @@ func (c *Config) Validate() error {
 		}
 		if !idPattern.MatchString(t.ID) {
 			add("%s: id must be lowercase letters, digits and dashes (max 63)", where)
+		}
+		if t.ID == "default" {
+			// Executor Jobs use a service account named like the target, and
+			// every namespace already has one called default.
+			add("%s: the id default is reserved", where)
 		}
 		if seen[t.ID] {
 			add("%s: duplicate id", where)
@@ -271,24 +294,30 @@ func (c *Config) Validate() error {
 		if t.PreviewTTL != nil && !t.Preview {
 			add("%s: previewTTL requires preview: true", where)
 		}
-		vault := func(field, v string, required bool) {
-			if v == "" {
-				if required {
-					add("%s: %s is required", where, field)
-				}
-				return
+		secret := "secret/simple-cd/targets/" + t.ID
+		removed := func(field, v, now string) {
+			if v != "" {
+				add("%s: %s was removed; %s, in the Vault secret %s", where, field, now, secret)
 			}
-			if !strings.HasPrefix(v, "vault:") || len(v) == len("vault:") {
-				add("%s: %s must be a vault: reference", where, field)
-			}
+		}
+		removed("cluster", t.OldCluster, "set push: true (or agent: true) and store the kubeconfig as the key kubeconfig")
+		removed("registryCredentials", t.OldRegistry, "store the keys registry_username and registry_password")
+		removed("ssh", t.OldSSH, "store the keys ssh_private_key, ssh_known_hosts and ssh_user")
+		if a := t.Ansible; a != nil {
+			removed("ansible.credentials", a.Credentials, "store the keys ssh_private_key, ssh_known_hosts and ssh_user")
+		}
+		push := t.Push || t.Type == TypeAnsible
+		switch {
+		case t.Type == TypeAnsible && t.Agent:
+			add("%s: ansible targets cannot use a target agent", where)
+		case t.Type != TypeAnsible && t.Agent == t.Push:
+			add("%s: set agent: true (recommended) or push: true", where)
+		}
+		if push && !c.AllowsPush(t.Project) {
+			add("%s: push targets need defaults.push: true or projects.%s.push: true; prefer agent: true", where, t.Project)
 		}
 		switch t.Type {
 		case TypeHelm:
-			vault("cluster", t.Cluster, true)
-			vault("registryCredentials", t.RegistryCredentials, false)
-			if t.Values.Vault != "" {
-				vault("values", t.Values.Vault, true)
-			}
 			if t.Preview && t.Namespace != "" {
 				add("%s: preview targets derive the namespace per PR, remove namespace", where)
 			}
@@ -299,10 +328,12 @@ func (c *Config) Validate() error {
 				add("%s: release must be a valid Kubernetes name", where)
 			}
 		case TypeCompose:
-			if t.Host == "" {
-				add("%s: host is required", where)
+			if t.Push && t.Host == "" {
+				add("%s: host is required for push", where)
 			}
-			vault("ssh", t.SSH, true)
+			if t.Agent && t.Host != "" {
+				add("%s: host is only for push, the target agent runs on the host", where)
+			}
 			if !strings.HasPrefix(t.Dir, "/") {
 				add("%s: dir must be an absolute path", where)
 			}
@@ -324,7 +355,6 @@ func (c *Config) Validate() error {
 			if a.Inventory == "" {
 				add("%s: ansible.inventory is required", where)
 			}
-			vault("ansible.credentials", a.Credentials, true)
 		default:
 			add("%s: type must be helm, compose or ansible", where)
 		}
@@ -338,6 +368,16 @@ func (c *Config) Registries(project string) []string {
 		return p.Registries
 	}
 	return c.Defaults.Registries
+}
+
+// AllowsPush says whether a project may have targets without a target agent.
+func (c *Config) AllowsPush(project string) bool {
+	for name, p := range c.Projects {
+		if strings.EqualFold(name, project) && p.Push != nil {
+			return *p.Push
+		}
+	}
+	return c.Defaults.Push
 }
 
 // Target returns the target with the given id.

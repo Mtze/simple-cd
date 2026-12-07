@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { ApiError } from '../api/client';
-import type { DeploymentStatus, Source, TargetStatus } from '../api/types';
+import type { DeploymentStatus, Source, TargetStatus, AgentStatus } from '../api/types';
 import { formatAbsolute, formatRelative, formatRemaining, useNow } from '../lib/time';
 import { BranchIcon, CheckIcon, CrossIcon, LockIcon, PullRequestIcon, TagIcon, WarningIcon, WrenchIcon } from './icons';
 
@@ -37,6 +37,21 @@ export function StatusBadge({ status }: { status: AnyStatus }) {
     <span className={`badge status-${status}`}>
       {ICONS[status] ?? <span className={live ? 'dot pulse' : 'dot'} aria-hidden="true" />}
       {LABELS[status] ?? status}
+    </span>
+  );
+}
+
+// Online and every check passed, online with a failed check, or offline.
+export function AgentBadge({ agent }: { agent: AgentStatus }) {
+  const [cls, label] = agent.ready
+    ? ['status-available', 'agent ready']
+    : agent.online
+      ? ['status-maintenance', 'agent not ready']
+      : ['status-failed', 'agent offline'];
+  return (
+    <span className={`badge ${cls}`}>
+      <span className="dot" aria-hidden="true" />
+      {label}
     </span>
   );
 }

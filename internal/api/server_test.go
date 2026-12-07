@@ -77,10 +77,10 @@ type env struct {
 }
 
 const testConfig = `
-defaults: {registries: [ghcr.io/org/]}
+defaults: {registries: [ghcr.io/org/], push: true}
 targets:
-  - {id: app-test, project: org/app, type: helm, lockable: true, cluster: "vault:c", namespace: app, url: "https://app-test.example.org"}
-  - {id: app-prod, project: org/app, type: helm, role: deploy:app-prod, cluster: "vault:c", namespace: app}
+  - {id: app-test, project: org/app, type: helm, lockable: true, push: true, namespace: app, url: "https://app-test.example.org"}
+  - {id: app-prod, project: org/app, type: helm, role: deploy:app-prod, push: true, namespace: app}
 `
 
 func setup(t *testing.T) *env { return setupConfig(t, testConfig) }

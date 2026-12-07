@@ -44,6 +44,11 @@ func LoadDockerConfig(path string) (map[string]Credential, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ParseDockerConfig(data)
+}
+
+// ParseDockerConfig reads the logins of a Docker config.json.
+func ParseDockerConfig(data []byte) (map[string]Credential, error) {
 	var cfg struct {
 		Auths map[string]struct {
 			Auth     string `json:"auth"`

@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  author: simple-cd contributors
+  description: Runs one simple-cd target agent container on a Docker host.
+  license: MIT
+  min_ansible_version: "2.17"
+  platforms:
+    - name: Debian
+      versions: [all]
+    - name: Ubuntu
+      versions: [all]
+dependencies: []

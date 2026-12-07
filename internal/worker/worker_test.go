@@ -71,10 +71,10 @@ func (okRegistry) Exists(context.Context, string, string) (bool, error) { return
 
 func setup(t *testing.T) (*Worker, *fakeRunner, *fakeReporter, *time.Time) {
 	cfg, err := config.Parse([]byte(`
-defaults: {registries: [ghcr.io/org/]}
+defaults: {registries: [ghcr.io/org/], push: true}
 targets:
-  - {id: app-test, project: org/app, type: helm, cluster: "vault:c", namespace: app, jobTimeout: 10m}
-  - {id: app-previews, project: org/app, type: helm, preview: true, cluster: "vault:c", autoDeploy: {from: [pr]}, previewTTL: 1h}
+  - {id: app-test, project: org/app, type: helm, push: true, namespace: app, jobTimeout: 10m}
+  - {id: app-previews, project: org/app, type: helm, preview: true, push: true, autoDeploy: {from: [pr]}, previewTTL: 1h}
 `))
 	if err != nil {
 		t.Fatal(err)

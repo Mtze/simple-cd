@@ -12,6 +12,7 @@ end box
 database "Postgres" as PG
 participant "Kubernetes API" as K8S
 participant "executor Job" as EX
+participant "target agent" as AG
 participant "Vault" as V
 participant "Target cluster" as T
 participant "GitHub" as GH
@@ -43,17 +44,36 @@ end
 UI -> CORE : GET /api/deployments/{id}/log (SSE)
 
 W -> PG : pending deployments (tick every 2 s)
-W -> K8S : create Job simple-cd-<id>
-W -> PG : mark running
-W -> GH : create deployment,\nstatus in_progress
-K8S -> EX : start pod
-EX -> V : login (Kubernetes auth)
-EX -> V : read kubeconfig, values,\nregistry secret
-EX -> T : helm upgrade ~--install ~--wait
-CORE -> K8S : follow pod log
-CORE --> UI : event: log (lines)
-EX --> K8S : exit 0
-W -> K8S : Job state
+alt push target
+  W -> K8S : create Job simple-cd-<id>\n(service account named like the target)
+  W -> PG : mark running
+  W -> GH : create deployment,\nstatus in_progress
+  K8S -> EX : start pod
+  EX -> V : login (Kubernetes auth),\nread freeze switches
+  EX -> V : read secret/simple-cd/targets/<target>
+  EX -> T : helm upgrade ~--install ~--wait
+  CORE -> K8S : follow pod log
+  CORE --> UI : event: log (lines)
+  EX --> K8S : exit 0
+  W -> K8S : Job state
+else target agent
+  W -> PG : INSERT agent_jobs agent-<id>,\npg_notify
+  W -> PG : mark running
+  W -> GH : create deployment,\nstatus in_progress
+  note over CORE, AG : The target agent holds GET /agent/v1/stream on any replica.\nThat replica claims on the notify or at the next ping (15 s).
+  CORE -> PG : claim oldest open job of the target
+  CORE --> AG : event: job (claim, spec, deadline)
+  AG -> CORE : POST /agent/v1/jobs/{id}/ack (within 15 s)
+  AG -> AG : check target, kind, namespace\nor directory, registries
+  AG -> V : read freeze switches,\nsecret/simple-cd/targets/<target>
+  AG -> T : helm upgrade ~--install ~--wait\n(in cluster)
+  AG -> CORE : POST .../log?offset=n (chunks)
+  CORE -> PG : agent_log
+  CORE --> UI : event: log (lines, polled from agent_log)
+  AG -> CORE : POST .../finish {succeeded, revision}
+  CORE -> PG : agent_jobs done, deployments.revision
+  W -> PG : agent job state
+end
 W -> PG : status succeeded, store log
 W -> GH : deployment status success
 CORE --> UI : event: status, event: end

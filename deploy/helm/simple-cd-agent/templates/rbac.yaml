@@ -1,0 +1,44 @@
+{{- if not .Values.previews }}
+# admin only in the target namespace. The agent runs outside it, so nothing deployed
+# there can start a pod with the agent's service account and take its Vault identity.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: simple-cd-agent
+  namespace: {{ .Values.targetNamespace }}
+  labels: {{- include "simple-cd-agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: admin
+subjects:
+  - kind: ServiceAccount
+    name: simple-cd-agent
+    namespace: {{ .Release.Namespace }}
+---
+# The agent reads the Pod Security labels of its target namespace for the capability report.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: simple-cd-agent-{{ .Release.Namespace }}
+  labels: {{- include "simple-cd-agent.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get]
+    resourceNames: [{{ .Values.targetNamespace | quote }}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: simple-cd-agent-{{ .Release.Namespace }}
+  labels: {{- include "simple-cd-agent.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: simple-cd-agent-{{ .Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: simple-cd-agent
+    namespace: {{ .Release.Namespace }}
+{{- end }}

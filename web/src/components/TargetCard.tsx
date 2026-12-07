@@ -3,8 +3,8 @@ import { api, errorMessage } from '../api/client';
 import type { Target } from '../api/types';
 import { useMe } from '../lib/me';
 import { Link } from '../lib/router';
-import { ArtifactRef, RelTime, Remaining, StatusBadge, TypeBadge } from './common';
-import { ExternalIcon, LockIcon, WrenchIcon } from './icons';
+import { AgentBadge, ArtifactRef, RelTime, Remaining, StatusBadge, TypeBadge } from './common';
+import { ExternalIcon, LockIcon, WarningIcon, WrenchIcon } from './icons';
 import { Modal } from './Modal';
 
 export function TargetCard({ target, onChanged, heading = 'h3', linkTitle = true }: {
@@ -24,6 +24,7 @@ export function TargetCard({ target, onChanged, heading = 'h3', linkTitle = true
           <TypeBadge type={target.type} />
           {target.preview && <span className="badge badge-neutral">preview</span>}
           <StatusBadge status={target.status} />
+          {target.agent && <AgentBadge agent={target.agent} />}
           {target.url && (
             <a className="btn btn-sm" href={target.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${target.id}`}>
               Open <ExternalIcon />
@@ -90,6 +91,34 @@ export function TargetStatusLines({ target }: { target: Target }) {
             </span>
           </span>
         </p>
+      )}
+      {target.agent && !target.agent.online && (
+        <p className="status-line status-text-warn">
+          <WarningIcon />
+          <span>
+            The target agent is offline
+            {target.agent.lastSeen && <span className="muted"> - last seen <RelTime at={target.agent.lastSeen} /></span>}
+          </span>
+        </p>
+      )}
+      {target.agent?.online &&
+        (target.agent.checks ?? []).filter((c) => !c.ok).map((c) => (
+          <p key={c.name} className="status-line status-text-warn">
+            <WarningIcon />
+            <span>
+              Agent check {c.name} failed{c.detail && <span className="muted"> - {c.detail}</span>}
+            </span>
+          </p>
+        ))}
+      {(target.state ?? []).flatMap((s) =>
+        (s.drift ?? []).map((d) => (
+          <p key={`${s.slot}:${d}`} className="status-line status-text-warn">
+            <WarningIcon />
+            <span>
+              Drift{s.slot && ` in PR #${s.slot}`}: {d}
+            </span>
+          </p>
+        )),
       )}
       {target.lock && (
         <p className="status-line status-text-locked">

@@ -150,6 +150,9 @@ func (w *Worker) start(ctx context.Context, cfg *config.Config, d *store.Deploym
 		return err
 	}
 	name := runner.JobName(d.ID)
+	if t.Agent {
+		name = runner.AgentJobName(d.ID)
+	}
 	err = w.Runner.Start(ctx, runner.Job{Name: name, Spec: spec, Timeout: cfg.JobTimeout(t)})
 	if err != nil && !errors.Is(err, runner.ErrExists) {
 		return err
@@ -292,7 +295,7 @@ func (w *Worker) retention(ctx context.Context) error {
 	l, err := w.Store.DeleteOldLogs(ctx, now.Add(-cfg.Defaults.LogRetention.D()))
 	errs = append(errs, err)
 	a, err := w.Store.DeleteOldAudit(ctx, now.Add(-cfg.Defaults.AuditRetention.D()))
-	errs = append(errs, err, w.Store.DeleteExpiredAuth(ctx))
+	errs = append(errs, err, w.Store.DeleteExpiredAuth(ctx), w.Store.DeleteOldAgentData(ctx))
 	if n+l+a > 0 {
 		slog.Info("retention", "artifacts", n, "logs", l, "auditEvents", a)
 	}

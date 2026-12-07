@@ -7,106 +7,131 @@ nav_order: 4
 # Vault setup
 {: .no_toc }
 
-Every secret a deployment needs lives in Vault: kubeconfigs, SSH keys, secret Helm values and registry credentials.
+Every secret a deployment needs lives in Vault: secret Helm values, registry logins, and for push targets kubeconfigs and SSH keys.
 The server never reads them.
-Each executor Job logs in to Vault with its Kubernetes service account token, reads only what its deployment needs and writes it to an in-memory volume.
+Each target has one secret, and only that target's reader can read it: its [target agent](target-agents.md), or for a push target its executor Job.
 
 1. TOC
 {:toc}
 
-## KV v2 mount
+## Set it up with Terraform
 
-simple-cd reads KV version 2 secrets.
-A reference in the target configuration such as `vault:secret/cd/clusters/test` means:
+The Terraform module [`vault`](terraform.md#module-vault) creates everything on this page except the KV mount and the secret values.
+Apply it once per Vault.
+All names it creates start with `simple-cd`, and it never changes Vault-wide settings such as the identity token issuer.
 
-- `secret` is the mount (always the first path segment),
-- `cd/clusters/test` is the path inside the mount,
-- the executor reads `GET /v1/secret/data/cd/clusters/test`.
+## Layout
 
-KV version 1 and mounts with a `/` in their path are not supported.
+simple-cd reads KV version 2 secrets below one prefix of an existing mount, `secret` and `simple-cd` by default (chart `vault.kvMount` and `vault.prefix`, settings `SIMPLECD_VAULT_KV_MOUNT` and `SIMPLECD_VAULT_PREFIX`):
 
-```sh
-vault secrets enable -path=secret kv-v2
-```
-
-## Kubernetes auth for the executor
-
-The executor Jobs run in the simple-cd namespace as the service account `simple-cd-executor`.
-Configure Kubernetes auth against the cluster that runs simple-cd:
-
-```sh
-vault auth enable kubernetes
-
-# When Vault runs outside that cluster, also pass token_reviewer_jwt and kubernetes_ca_cert.
-vault write auth/kubernetes/config kubernetes_host=https://kubernetes.platform.example.org:6443
-```
-
-A policy that only allows reading below `secret/data/cd/`:
-
-```sh
-vault policy write simple-cd-executor - <<'EOF'
-path "secret/data/cd/*" {
-  capabilities = ["read"]
-}
-EOF
-```
-
-A role bound to the executor service account:
-
-```sh
-vault write auth/kubernetes/role/simple-cd-executor \
-  bound_service_account_names=simple-cd-executor \
-  bound_service_account_namespaces=simple-cd \
-  token_policies=simple-cd-executor \
-  token_ttl=1h
-```
-
-Set the role name in `vault.role` (`SIMPLECD_VAULT_ROLE`) and the auth mount in `vault.authMount` (`SIMPLECD_VAULT_AUTH_MOUNT`, default `kubernetes`).
-For Vault Enterprise namespaces set `vault.namespace`.
-
-v1 uses one role for all executor Jobs.
-Every Job can therefore read every secret below `secret/cd/`.
-Keep that path for simple-cd only.
-
-## Secret conventions
-
-Each kind of reference expects fixed keys.
-All values are strings.
-
-| Referenced from | Keys | Notes |
+| Path | Content | Reader |
 |---|---|---|
-| `cluster` (Helm targets) | `kubeconfig` | a complete kubeconfig, see [target clusters](target-clusters.md#build-the-kubeconfig) |
-| `values` as a `vault:` reference (Helm targets) | `values` | a YAML document, merged over the repository values and below `helm.set` |
-| `registryCredentials` (Helm targets) | `username`, `password` | used for `helm registry login` to the chart's registry host |
-| `ssh` (Compose targets) | `private_key`, `known_hosts`, `user` (optional, default `deploy`) | `known_hosts` is required, there is no trust on first use |
-| `ansible.credentials` (Ansible targets) | `private_key`, `known_hosts` (required for SSH git URLs), `user` (optional) | `known_hosts` should list the git host and every managed host |
+| `secret/simple-cd/targets/<target id>` | the target's secrets, keys below | the target's target agent or executor Jobs |
+| `secret/simple-cd/_freeze` | `reason`; stops every deployment while it exists | every target agent and executor Job |
+| `secret/simple-cd/targets/<target id>/_freeze` | `reason`; stops this target's deployments | the target's reader |
+| `secret/simple-cd/server` | the server's own secrets, see [server secrets](installation.md#server-secrets) | the server |
 
-Missing required keys fail the deployment with a message that names the key, never a value.
+The target configuration names no paths: the path follows from the target id.
+Switching a target between `agent: true` and `push: true` moves no secrets.
 
-### Examples
+## Keys of a target secret
+
+All values are strings, and every key is optional until a deployment needs it.
+A missing required key fails the deployment with a message that names the key, never a value.
+
+| Key | Used by | Content |
+|---|---|---|
+| `values` | Helm | a YAML document, merged over the target's inline values and below `helm.set` |
+| `registry_username`, `registry_password` | Helm | login for the chart registry (`helm registry login`) |
+| `kubeconfig` | Helm push targets | a complete kubeconfig, see [target clusters](target-clusters.md#build-the-kubeconfig) |
+| `ssh_private_key`, `ssh_known_hosts`, `ssh_user` | Compose push and Ansible targets | SSH key, `known_hosts` (required for Compose and for SSH git URLs, no trust on first use) and user (Compose default `deploy`) |
 
 ```sh
-# Helm target: cluster access and secret values
-vault kv put secret/cd/clusters/test kubeconfig=@kubeconfig-test.yaml
-vault kv put secret/cd/values/app-test values=@values-app-test.yaml
+# Helm target with a target agent: secret values and a private chart registry
+vault kv put secret/simple-cd/targets/app-test values=@values-app-test.yaml \
+  registry_username=cd-bot registry_password=@ghcr-token.txt
 
-# Helm target: credentials for a private chart registry
-vault kv put secret/cd/registries/ghcr-example username=cd-bot password=@ghcr-token.txt
-
-# Compose target: SSH to the VM
+# Compose push target
 ssh-keyscan -t ed25519 vm1.example.org > known_hosts   # verify the fingerprint out of band
-vault kv put secret/cd/ssh/app-prod private_key=@id_ed25519 known_hosts=@known_hosts user=deploy
-
-# Ansible target: SSH key for git and the managed hosts
-vault kv put secret/cd/ssh/tools private_key=@id_ed25519 known_hosts=@known_hosts_tools user=ansible
+vault kv put secret/simple-cd/targets/app-prod ssh_private_key=@id_ed25519 ssh_known_hosts=@known_hosts ssh_user=deploy
 ```
 
-## How the executor handles secrets
+`vault kv put` replaces every key of a secret; use `vault kv patch` to add or change one key.
+Secret values stay outside Terraform, because Terraform would keep them in its state.
+Write them as a person or CI with the policy `simple-cd-admin`.
 
-- It logs in with the service account token from `/var/run/secrets/kubernetes.io/serviceaccount/token`.
-- It writes secret material with mode `0600` to `/secrets`, an `emptyDir` with `medium: Memory` (16 MiB limit), so nothing touches a disk or etcd.
-- It merges secret Helm values into the values file in `/secrets` and keeps registry logins there too.
-- The Job spec only carries Vault paths, never secret values.
+## Policies
+
+Each reader gets a policy that covers only its own path.
+No reader gets `list`.
+The module ships them as plain HCL in `deploy/terraform/vault/policies/`:
+
+| Policy | Allows |
+|---|---|
+| `simple-cd-executor` | read `targets/<service account name>`, its `_freeze` and the global `_freeze`. A template turns the Job's service account name into the path |
+| `simple-cd-agent` | read `targets/<target>`, its `_freeze`, the global `_freeze`, and `identity/oidc/token/simple-cd-agent`. A template takes `<target>` from the metadata `target` of the target agent's Vault entity; an entity without it reads nothing |
+| `simple-cd-server` | read `server` |
+| `simple-cd-admin` | create, update, read and delete below the prefix, for people and CI that maintain the secrets |
+
+## Identities
+
+| Reader | Auth mount | Role | Who may log in |
+|---|---|---|---|
+| executor Jobs | Kubernetes `simple-cd-kubernetes` | `simple-cd-executor` | every service account in `simple-cd-executors`; the chart creates one per push target, named like it |
+| Helm target agent | JWT `simple-cd-jwt-<cluster>` | `<target id>` | the service account `simple-cd-agent` in `simple-cd-agent-<target id>`, with a projected token of audience `vault` |
+| Compose target agent | AppRole `simple-cd-approle` | `<target id>` | whoever holds the role-id and secret-id file on the VM |
+| server | Kubernetes `simple-cd-kubernetes` | `simple-cd-server` | the server's service account, at start |
+
+- Executor Jobs run in `simple-cd-executors`, not in the server's namespace. The chart's `vault.address` must resolve from there: use a full service name such as `http://vault.vault.svc:8200` for an in-cluster Vault, not a short name.
+- Each target agent is a Vault entity `simple-cd-agent-<target id>` with the metadata `target=<target id>` and one alias. The [`target` module](terraform.md#module-target) creates it.
+- **Kubernetes auth** needs Vault to reach the TokenReview API of the cluster that runs simple-cd. The module sets `kubernetes_host` and `kubernetes_ca_cert`. A Vault outside that cluster then reviews each login with the logging-in token itself, so those service accounts need the ClusterRole `system:auth-delegator`: set the chart value `vault.tokenReview: true`, which binds it to the server's service account and to each executor service account. The end-to-end test runs this way.
+- **JWT auth** checks a cluster's service account tokens against its public signing keys, so Vault needs no access to that cluster. Give the module either `jwks_url` (Vault fetches the keys) or `pubkeys` as PEM. When the cluster rotates its key, add the new key while the cluster publishes both, and apply.
+- **AppRole secret-ids** stay outside Terraform. Issue one per VM, and again to rotate:
+
+  ```sh
+  vault write -f -field=secret_id auth/simple-cd-approle/role/prompt-dev/secret-id
+  ```
+
+  Add `-wrap-ttl=10m` when it travels through a chat or a ticket. Secret-ids do not expire; destroy the old one after a rotation.
+
+## Identity tokens
+
+A target agent proves who it is to the server with a Vault identity token, not with a token from simple-cd:
+
+- The module creates the OIDC key `simple-cd` and the role `simple-cd-agent` with `client_id=simple-cd-server`, a lifetime of 15 minutes and the claim `simple_cd_target` from the entity metadata.
+- The server loads the public keys from `VAULT_ADDR`. It needs no Vault token and no policy for that.
+- Tokens carry Vault's `api_addr` as issuer. The server reads it from Vault's discovery document, so its own address for Vault may differ.
+- Disable the entity or its alias, or remove the target's module block, to revoke a target agent. Its current token expires within 15 minutes.
+
+## Freeze switches
+
+Platform admins stop deployments without the server:
+
+```sh
+vault kv put secret/simple-cd/_freeze reason="incident 4711"          # all targets
+vault kv put secret/simple-cd/targets/app-prod/_freeze reason="audit" # one target
+vault kv metadata delete secret/simple-cd/_freeze                     # lift it
+```
+
+Every target agent and executor Job reads both paths before each job and refuses while one exists.
+Only a plain "not found" counts as no freeze; any other error refuses, so a wrong mount setting cannot switch the freeze off.
+Admin > Agents shows the freeze in the check "vault: read the freeze switches".
+
+## When Vault is down
+
+simple-cd stands still and says why; nothing is cached outside Vault.
+
+- The server asks `sys/health` every 30 seconds. While Vault does not answer, platform admins see "Vault unreachable since ..." and a deploy to an offline target agent names Vault as the likely reason.
+- Target agents finish running jobs and retry the login. Their identity token expires within 15 minutes; then they count as offline, deploys get `409`, and auto-deploys and preview teardowns wait.
+- Executor Jobs fail at their first secret read with Vault's error.
+
+## How secrets are handled
+
+- An executor Job logs in with its service account token, a target agent with its projected token or its AppRole file. Both re-log in before the token expires.
+- They write secret material with mode `0600` to an in-memory directory, one per job, and remove it afterwards.
+- The job spec carries no secret paths and no values. A target agent derives its path from its own Vault identity, so the server cannot point it at another target.
+- Deployment tools get an explicit environment: the Vault token and the target agent's settings never reach `helm`, `kubectl` or `docker compose`.
 - Vault error messages never contain secret data; YAML errors in secret values are reported without their content.
+- Turn on a Vault audit device: it records every read outside simple-cd.
 
-For local development the executor also accepts `VAULT_TOKEN` instead of Kubernetes auth, see [local development](../contributors/development.md).
+For local development the executor and the target agent also accept `VAULT_TOKEN`, see [local development](../contributors/development.md).

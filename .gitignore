@@ -9,3 +9,9 @@ coverage.out
 .DS_Store
 /dev/github-app-dev.pem
 __pycache__/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.backup
+.terraform.lock.hcl

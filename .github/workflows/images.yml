@@ -48,5 +48,34 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # The target agent reports this version; the server refuses agents older than a job needs.
+          build-args: VERSION=${{ steps.meta.outputs.version }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  # On a tag, both charts go to oci://ghcr.io/<owner>/charts with the tag's version,
+  # which the Terraform target module installs.
+  charts:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - name: package and push
+        env:
+          VERSION: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          v="${VERSION#v}"
+          owner="$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          echo "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
+          for chart in simple-cd simple-cd-agent; do
+            helm package "deploy/helm/$chart" --version "$v" --app-version "$v" -d dist
+            helm push "dist/$chart-$v.tgz" "oci://ghcr.io/$owner/charts"
+          done

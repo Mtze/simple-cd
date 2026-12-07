@@ -19,12 +19,13 @@ const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef012345678
 const testConfig = `
 defaults:
   registries: [ghcr.io/org/]
+  push: true
 targets:
   - id: app-test
     project: org/app
     type: helm
     lockable: true
-    cluster: vault:secret/cd/clusters/test
+    push: true
     namespace: app
     values: {resources: {cpu: 500m}}
   - id: app-previews
@@ -32,13 +33,13 @@ targets:
     type: helm
     preview: true
     autoDeploy: {from: [pr]}
-    cluster: vault:secret/cd/clusters/dev
+    push: true
   - id: app-prod
     project: org/app
     type: compose
     role: deploy:app-prod
+    push: true
     host: vm1
-    ssh: vault:secret/cd/ssh/prod
     dir: /opt/app
 `
 
@@ -151,12 +152,12 @@ func TestPermissions(t *testing.T) {
 
 func TestRoles(t *testing.T) {
 	cfg, err := config.Parse([]byte(`
-defaults: {registries: [ghcr.io/org/]}
+defaults: {registries: [ghcr.io/org/], push: true}
 projects:
   Org/Zeta: {}
 targets:
-  - {id: app-prod, project: org/app, type: helm, role: deploy:prod, cluster: "vault:c", namespace: app}
-  - {id: app-prod-2, project: org/app, type: helm, role: deploy:prod, cluster: "vault:c", namespace: app2}
+  - {id: app-prod, project: org/app, type: helm, role: deploy:prod, push: true, namespace: app}
+  - {id: app-prod-2, project: org/app, type: helm, role: deploy:prod, push: true, namespace: app2}
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -472,7 +473,10 @@ func TestBuildSpec(t *testing.T) {
 	if h.Timeout != "28m0s" || helmTimeout(2*time.Minute) != 90*time.Second {
 		t.Fatalf("helm timeout = %s", h.Timeout)
 	}
-	if h.ClusterSecret != "secret/cd/clusters/test" || h.Namespace != "app" || h.Chart != "oci://ghcr.io/org/charts/app" || h.Version != "1.0.0" {
+	if len(spec.Images) != 1 || spec.Images[0] != "ghcr.io/org/app@"+digest {
+		t.Fatalf("images = %v", spec.Images)
+	}
+	if h.Namespace != "app" || h.Chart != "oci://ghcr.io/org/charts/app" || h.Version != "1.0.0" {
 		t.Fatalf("helm = %+v", h)
 	}
 	// Inline target values win over the repo file, maps are merged.
@@ -552,5 +556,59 @@ func TestReleaseOwnLockOnly(t *testing.T) {
 	}
 	if err := s.ReleaseLock(ctx, alice, "app-test", true); err != nil {
 		t.Fatalf("alice could not release her own lock: %v", err)
+	}
+}
+
+func TestAgentOffline(t *testing.T) {
+	s, n, _ := newService(t)
+	cfg, err := config.Parse([]byte(strings.ReplaceAll(testConfig, "    push: true\n    namespace: app", "    agent: true\n    namespace: app")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Targets[1].Push, cfg.Targets[1].Agent = false, true // app-previews
+	s.Config = config.NewStaticHolder(cfg)
+	s.VaultDown = func() string { return "Vault unreachable since 10:00" }
+	a := addArtifact(t, s, "aaa1111", 7, "replicas: 1\n")
+
+	// A manual deploy is refused at once instead of holding slot and lock.
+	_, err = s.Deploy(ctx, alice, DeployRequest{TargetID: "app-test", ArtifactID: a.ID, Confirm: true})
+	var off *AgentOfflineError
+	if !errors.As(err, &off) || !strings.Contains(err.Error(), "never connected; likely reason: Vault unreachable") {
+		t.Fatalf("deploy to offline agent: %v", err)
+	}
+
+	// An auto-deploy waits in the queue.
+	s.AutoDeploy(ctx, a)
+	if len(n.skipped) != 0 {
+		t.Fatalf("skipped %v", n.skipped)
+	}
+	if d, _ := s.Store.ActiveDeployments(ctx, "app-previews"); len(d) != 0 {
+		t.Fatalf("deployment started for an offline agent: %v", d)
+	}
+	if q, _ := s.Store.QueuedReady(ctx); len(q) != 1 {
+		t.Fatalf("queue %v", q)
+	}
+
+	// Once the agent is seen, the queue starts it and deploys work.
+	s.Store.ConnectAgent(ctx, store.AgentRun{Target: "app-previews", Run: "r", Host: "h", Slots: 2, Version: "dev"}, "s")
+	s.Store.ConnectAgent(ctx, store.AgentRun{Target: "app-test", Run: "r", Host: "h", Slots: 2, Version: "dev"}, "s")
+	if err := s.ProcessQueue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := s.Store.ActiveDeployments(ctx, "app-previews"); len(d) != 1 {
+		t.Fatalf("queued deploy did not start: %v", d)
+	}
+	if _, err := s.Deploy(ctx, alice, DeployRequest{TargetID: "app-test", ArtifactID: a.ID, Confirm: true}); err != nil {
+		t.Fatalf("deploy to online agent: %v", err)
+	}
+
+	// Seen 40 seconds ago is offline again, with the time.
+	s.Store.Pool.Exec(ctx, `UPDATE agent_status SET last_seen = now() - interval '40 seconds'`)
+	p, _ := s.Store.PreviewsOfPR(ctx, "org/app", 7)
+	if len(p) != 1 {
+		t.Fatalf("previews %v", p)
+	}
+	if err := s.TeardownPreview(ctx, &maint, p[0]); !errors.Is(err, ErrAgentOffline) || !strings.Contains(err.Error(), "offline since") {
+		t.Fatalf("teardown with offline agent: %v", err)
 	}
 }

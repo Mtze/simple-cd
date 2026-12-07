@@ -1,0 +1,6 @@
+---
+skip_list:
+  # The variables keep the simple_cd_ prefix of the documented settings, not the role name.
+  - var-naming[no-role-prefix]
+  # Releases go into the repository's CHANGELOG.md.
+  - galaxy[no-changelog]

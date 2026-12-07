@@ -89,6 +89,17 @@ function Shell({ me }: { me: Me }) {
           </div>
         </div>
       )}
+      {me.vaultError && (
+        <div className="banner" role="alert">
+          <div className="banner-inner">
+            <WarningIcon />
+            <div className="banner-text">
+              <strong>Vault is not reachable.</strong> Target agents cannot sign in and deployments wait.
+              <code className="banner-msg">{me.vaultError}</code>
+            </div>
+          </div>
+        </div>
+      )}
       <main id="main" className="main">{route(pathname)}</main>
     </>
   );

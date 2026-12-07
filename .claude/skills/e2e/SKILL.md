@@ -25,10 +25,13 @@ Host ports, all on 127.0.0.1: simple-cd 18080, Keycloak 18081 (issuer `http://ke
 k() { kubectl --context kind-simple-cd-e2e "$@"; }
 k get pods,jobs -A
 k -n simple-cd logs -l app.kubernetes.io/name=simple-cd --prefix --tail 300
-k -n simple-cd logs -l app.kubernetes.io/name=simple-cd-executor --prefix --tail 300
+k -n simple-cd-executors logs -l app.kubernetes.io/name=simple-cd-executor --prefix --tail 300
 k -n simple-cd logs deploy/fake-github --tail 100
 k -n simple-cd exec deploy/postgres -- psql -U simplecd -d simplecd -c 'select id, target_id, status from deployments'
-k -n simple-cd exec deploy/vault -- vault kv get secret/cd/values/e2e-test
+k -n simple-cd exec deploy/vault -- vault kv get secret/simple-cd/targets/e2e-test
+k -n simple-cd-agent-e2e-agent logs deploy/simple-cd-agent --tail 200
+docker logs --tail 200 simple-cd-e2e-compose-agent
+docker exec simple-cd-e2e-compose docker ps -a
 ```
 
 Known traps:

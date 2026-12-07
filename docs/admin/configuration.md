@@ -10,6 +10,8 @@ nav_order: 8
 The target configuration is one YAML file that lists projects and targets.
 It describes what a target is, never what state it is in: locks, maintenance and deployments live in Postgres.
 Keep it in Git, roll it out with the Helm chart (`values.config`, rendered into a ConfigMap) and check it with `simple-cd validate` in CI.
+The [Terraform module `target`](terraform.md) returns the entry of each target as its output `config`.
+The configuration names no secrets: every target's secrets live in Vault at `secret/simple-cd/targets/<id>`, see [Vault](vault.md#layout).
 
 1. TOC
 {:toc}
@@ -19,7 +21,6 @@ Keep it in Git, roll it out with the Helm chart (`values.config`, rendered into 
 - Unknown keys are errors, so a typo never changes behaviour silently.
 - Validation reports every problem at once.
 - Durations are Go durations (`90s`, `30m`, `1h30m`) or whole days with a `d` suffix (`90d`).
-- Secret references have the form `vault:<mount>/<path>`, for example `vault:secret/cd/clusters/test`. See [Vault](vault.md#secret-conventions) for the keys each reference needs.
 
 ## Example
 
@@ -37,44 +38,35 @@ defaults:
 projects:
   example/app:
     registries: [ghcr.io/example/, registry.example.org/app/]
+  example/tools:
+    push: true            # allows targets without a target agent
 
 targets:
   - id: app-test
     project: example/app
     type: helm
+    agent: true
     lockable: true
-    cluster: vault:secret/cd/clusters/test
     namespace: app
     release: app
-    values: vault:secret/cd/values/app-test
 
   - id: app-previews
     project: example/app
     type: helm
+    agent: true
     preview: true
     previewTTL: 48h
     autoDeploy:
       from: [pr]
-    cluster: vault:secret/cd/clusters/previews
     values:
       ingress:
         className: nginx
 
-  - id: app-staging
-    project: example/app
-    type: helm
-    autoDeploy:
-      from: [branch]
-      branches: [main]
-    cluster: vault:secret/cd/clusters/staging
-    namespace: app
-
   - id: app-prod
     project: example/app
     type: compose
+    agent: true
     role: deploy:app-prod
-    host: vm1.example.org
-    ssh: vault:secret/cd/ssh/app-prod
     dir: /opt/app
     jobTimeout: 10m
 
@@ -86,7 +78,6 @@ targets:
       ref: main
       playbook: playbooks/tools.yml
       inventory: inventories/prod
-      credentials: vault:secret/cd/ssh/tools
 ```
 
 ## `defaults`
@@ -101,6 +92,7 @@ targets:
 | `artifactRetention` | `30d` | artifacts of closed pull requests are deleted this long after their last update |
 | `keepBranchArtifacts` | `50` | branch artifacts kept per branch, and release artifacts kept per project |
 | `registries` | none | allowed registry prefixes for images and charts, used when a project sets none |
+| `push` | `false` | allows push targets (`push: true` and every Ansible target) in every project |
 
 A missing or zero value takes the default.
 Retention is explained in [Operations](operations.md#retention).
@@ -114,6 +106,7 @@ List a project when it needs its own registries, or to show it in the UI before 
 | Field | Default | Meaning |
 |---|---|---|
 | `registries` | `defaults.registries` | allowed registry prefixes for this project's images and charts |
+| `push` | `defaults.push` | `true` allows push targets in this project, `false` forbids them |
 
 Registry prefixes are plain string prefixes of `host/path`.
 Prefixes match whole path components: `ghcr.io/example` and `ghcr.io/example/` both allow `ghcr.io/example/app`, but not `ghcr.io/example-evil/app`.
@@ -130,7 +123,9 @@ Fields that apply to every type:
 |---|---|---|---|
 | `id` | yes | | stable key of the target. Lowercase letters, digits and `-`, starting and ending with a letter or digit, at most 63 characters, unique. |
 | `project` | yes | | `owner/repo` of the project the target belongs to |
-| `type` | yes | | `helm`, `compose` or `ansible` |
+| `type` | yes | | `helm`, `compose` or `ansible`. The id `default` is reserved, because executor Jobs run as the service account named like their target |
+| `agent` | Helm and Compose: one of the two | `false` | `true`: a [target agent](target-agents.md) at the target runs the deployments. Recommended. Not for Ansible targets |
+| `push` | Helm and Compose: one of the two | `false` | `true`: an executor Job next to the server runs the deployments, with credentials from Vault. Ansible targets are always push. Needs `defaults.push` or `projects.<owner/repo>.push` |
 | `role` | no | none | an extra Keycloak client role needed to deploy, for example `deploy:app-prod` |
 | `url` | no | none | `http` or `https` URL of the running environment; the UI shows an **Open** button. Preview targets may use `{pr}` for the pull request number, for example `https://pr-{pr}.app.example.org` |
 | `lockable` | no | `false` | a deploy locks the target for `lockDuration` |
@@ -142,6 +137,9 @@ Fields that apply to every type:
 
 Every target needs at least one allowed registry, from its project or from `defaults.registries`.
 
+A push target's executor Job starts in the server's cluster, so a compromised server could reach its secrets.
+That is why push needs an explicit `push: true` in `defaults` or the project; prefer `agent: true`.
+
 An auto-deploy needs both the target's rule and a request in `deploy.json`.
 `branches` only filters branch artifacts; pull request and release artifacts are not filtered by branch.
 
@@ -149,11 +147,9 @@ An auto-deploy needs both the target's rule and a request in `deploy.json`.
 
 | Field | Required | Default | Meaning |
 |---|---|---|---|
-| `cluster` | yes | | `vault:` reference to a secret with a `kubeconfig` key |
-| `namespace` | yes, except previews | | namespace of the release, a valid Kubernetes name. It must exist. Not allowed on preview targets. |
+| `namespace` | yes, except previews | | namespace of the release, a valid Kubernetes name. It must exist. Not allowed on preview targets. With an agent, it must equal the target agent's namespace |
 | `release` | no | repository name in lower case | Helm release name, a valid Kubernetes name. Set it when the repository name contains characters such as `_` or `.`. |
-| `values` | no | none | either a `vault:` reference to a secret with a `values` key, or inline YAML values |
-| `registryCredentials` | no | none | `vault:` reference to a secret with `username` and `password` for the chart registry |
+| `values` | no | none | inline YAML values. Secret values go into the key `values` of the target's Vault secret |
 | `preview` | no | `false` | one namespace per pull request, see below |
 | `previewTTL` | no | `defaults.previewTTL` | only with `preview: true`, positive |
 
@@ -161,10 +157,10 @@ Values are merged in this order, later wins (maps merge, everything else replace
 
 1. the chart's defaults,
 2. the values file from the repository (`.cd.yaml`: `helm.targets.<id>.values`),
-3. `values` from the target configuration (inline or from Vault),
+3. `values` from the target configuration, then the key `values` of the target's Vault secret,
 4. the rendered `helm.set` entries from `.cd.yaml`, with `helm.targets.<id>.set` added.
 
-The executor writes the result to one file and runs `helm upgrade --install <release> <chart> --version <version> --namespace <namespace> --values <file> --wait --timeout <t>`.
+The executor or the target agent writes the result to one file and runs `helm upgrade --install <release> <chart> --version <version> --namespace <namespace> --values <file> --wait --timeout <t>`.
 The Helm timeout `t` is `jobTimeout` minus 2 minutes, or three quarters of `jobTimeout` when it is 4 minutes or less, so Helm reports its own timeout before the Job is killed.
 
 #### Preview targets
@@ -181,10 +177,10 @@ The Helm timeout `t` is `jobTimeout` minus 2 minutes, or three quarters of `jobT
 
 | Field | Required | Meaning |
 |---|---|---|
-| `host` | yes | host name or IP address of the VM, SSH on port 22 |
-| `ssh` | yes | `vault:` reference to a secret with `private_key`, `known_hosts` and optionally `user` |
-| `dir` | yes | absolute directory on the VM for `docker-compose.yml`, `.cd.env` and your `.env` |
+| `host` | with `push` | host name or IP address of the VM, SSH on port 22. Not with `agent` |
+| `dir` | with `push` | absolute directory on the VM for `docker-compose.yml`, `.cd.env` and your `.env`. With `agent` the default is `/opt/simple-cd/<id>`, and it must equal the target agent's directory |
 
+A push target reads `ssh_private_key`, `ssh_known_hosts` and `ssh_user` from its Vault secret.
 See [Compose VMs](compose.md).
 
 ### Ansible targets
@@ -192,18 +188,36 @@ See [Compose VMs](compose.md).
 | Field | Required | Meaning |
 |---|---|---|
 | `ansible.source` | yes | `repo` (the app repository at the artifact's commit) or a Git URL |
-| `ansible.ref` | for Git URLs | branch, tag or commit to check out. Not validated, but the executor fails without it. |
+| `ansible.ref` | for Git URLs | branch, tag or commit to check out |
 | `ansible.playbook` | for Git URLs | playbook path in the repository. With `source: repo` the playbook comes from `.cd.yaml`. |
 | `ansible.inventory` | yes | inventory path in the repository |
-| `ansible.credentials` | yes | `vault:` reference to a secret with `private_key`, optionally `known_hosts` and `user` |
+
+Ansible targets are push targets: they need `defaults.push` or `projects.<owner/repo>.push`.
+The executor reads `ssh_private_key`, optionally `ssh_known_hosts` and `ssh_user`, from the target's Vault secret.
 
 See [Ansible targets](ansible.md).
+
+## Removed fields
+
+Secrets no longer appear in the configuration.
+`simple-cd validate` names each removed field and where its secret lives now:
+
+| Removed | Now |
+|---|---|
+| `cluster: vault:...` | `push: true` (or `agent: true`); the kubeconfig is the key `kubeconfig` of `secret/simple-cd/targets/<id>` |
+| `values: vault:...` | the key `values`; inline `values` stay |
+| `registryCredentials: vault:...` | the keys `registry_username` and `registry_password` |
+| `ssh: vault:...` (Compose) | `push: true` with `host`; the keys `ssh_private_key`, `ssh_known_hosts`, `ssh_user` |
+| `ansible.credentials: vault:...` | the keys `ssh_private_key`, `ssh_known_hosts`, `ssh_user` |
+
+The key names inside the secrets changed too: `private_key` is now `ssh_private_key`, `known_hosts` is `ssh_known_hosts`, `user` is `ssh_user`, and the registry `username` and `password` are `registry_username` and `registry_password`.
 
 ## Changing the configuration
 
 - The server checks the mounted file every 10 seconds and reloads it when the content changed. No restart is needed.
 - An invalid file never becomes active: the server keeps the previous configuration, logs the error and shows platform admins a banner with the message.
-- A removed target is not cleaned up. Running deployments finish, the history stays, pending ones fail, and its previews show up as orphaned.
+- A removed target is not cleaned up. Running push deployments finish, the history stays, pending ones fail, and its previews show up as orphaned. A job of its target agent fails with "target removed from the configuration".
+- A new push target needs its service account in the executor namespace. The chart creates one per push target in `values.config`; for a configuration managed elsewhere, create it yourself.
 - A renamed target counts as removed and newly created.
 
 More in [Operations](operations.md#configuration-reload).

@@ -233,7 +233,7 @@ func TestMCPReadTools(t *testing.T) {
 }
 
 func TestMCPWriteTools(t *testing.T) {
-	e := setupConfig(t, testConfig+`  - {id: app-closed, project: org/app, type: helm, cluster: "vault:c", namespace: closed, mcp: false}
+	e := setupConfig(t, testConfig+`  - {id: app-closed, project: org/app, type: helm, push: true, namespace: closed, mcp: false}
 `)
 	e.s.MCPClientID = "simple-cd-mcp"
 	maint := core.User{Username: "mia", Roles: []string{"project:org/app:maintainer"}}

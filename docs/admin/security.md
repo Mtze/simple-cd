@@ -24,6 +24,8 @@ To report a vulnerability, follow [SECURITY.md](https://github.com/Mtze/simple-c
 | `.cd.yaml` | chart, value mapping, file paths | strict schema, `oci://` charts only, paths must stay inside the repository |
 | Target configuration | everything about targets | strict schema, reviewed in Git |
 | Keycloak ID token | identity and roles | signature, issuer, audience and nonce |
+| Vault identity token of a target agent | which target the agent serves | signature against Vault's public keys, issuer, audience `simple-cd-server`, expiry, a non-empty `simple_cd_target` claim |
+| Target agent reports and results | the install state and the result of its own target's jobs | size limits, a fixed set of fields, only jobs of the target in the token and the claim of the run |
 
 ### Forks are rejected
 
@@ -65,14 +67,39 @@ An agent has its user's roles and no more, and it cannot do everything the user 
 Pull request titles and logs that reach an agent can carry prompt injection; these rules hold whatever the agent was told, and Claude Code asks the user before every change.
 `mcp: false` keeps agents from changing a target, for example production.
 
+### Target agents
+
+A [target agent](target-agents.md) runs at the target and connects out to `/agent/v1/`.
+That path takes only Vault identity tokens, never cookies or Keycloak tokens, so it needs no CSRF check.
+A target agent only gets jobs of the target in its token; other targets' jobs answer `404`.
+
+The target agent trusts its installation, not the server. Before each job it checks:
+
+- the target id from its own Vault identity and its kind (Helm or Compose),
+- Helm: the namespace from its installation, or for a preview target a `pr-*` namespace; the chart reference against its own registry list,
+- Compose: its own directory, every image against its registry list, and the Compose policy below,
+- the freeze switches in Vault.
+
+It passes none of its own environment to `helm`, `kubectl` or `docker compose`, and its reports carry only an allowlist of fields, never values, environment variables, labels or annotations.
+
+**Compose policy.** The target agent resolves the Compose file with `docker compose config`, with remote includes off, and checks the resolved model against an allowlist: known top-level and service keys only (no `privileged`, `pid`, `cap_add`, `devices`, `build` and the like), bind mounts and `file` secrets only inside the target directory, local volumes without driver options, bridge networks, `network_mode` only `none`, `bridge` or `service:<name>`, `security_opt` only `no-new-privileges`, no device reservations, and images only from its registries.
+It then runs exactly the checked file. An unknown key refuses the deployment.
+`SIMPLECD_AGENT_COMPOSE_ALLOW` exempts whole services, each pinned by its `docker compose config --hash`.
+
+**A stolen identity token or AppRole file** reveals that target's job specs and its Vault secret, and lets the holder claim jobs to block them or report a false result or state. It cannot start a deployment or reach other targets. Identity tokens live 15 minutes.
+
+**A compromised server** never receives the secrets of a target with a target agent: they do not pass through it, and no Vault policy of the server covers them. It still chooses the chart, the values and the Compose file those secrets are used with, so it can still get them sent out; the checks above narrow this, they do not close it.
+
 ## Secrets
 
-- Deployment secrets live in Vault only. The server has no Vault access.
-- The executor logs in with its own service account (Vault Kubernetes auth) and reads the paths of its deployment.
-- Secrets are written to an in-memory `emptyDir` (`medium: Memory`) with mode `0600` and never reach etcd: the Job spec contains Vault paths only.
+- Deployment secrets live in Vault only, one secret per target at `secret/simple-cd/targets/<id>`. The server's Vault token reads only `secret/simple-cd/server`, and the server refuses to start when it could read a target's secret.
+- Each reader has a policy for its own path: an executor Job runs as the service account named like its target, a target agent has a Vault entity with its target in the metadata. See [Vault](vault.md#policies).
+- Secrets are written to an in-memory directory with mode `0600` and never reach etcd: the job spec contains no secret paths and no values.
+- Freeze switches in Vault stop deployments without the server, see [Vault](vault.md#freeze-switches).
 - The snapshot used for the confirmation diff excludes Vault values.
 - Error messages name missing keys but never print secret content.
-- The server's own secrets (database URL, OIDC client secret, GitHub App key, webhook secret, registry credentials) come from a Kubernetes Secret mounted as files (`*_FILE` variables).
+- The server's own secrets (database URL, OIDC client secret, GitHub App key, webhook secret, registry credentials) come from Vault at `secret/simple-cd/server`, read once at start; no Kubernetes Secret holds them.
+- Every audit event is also printed as a JSON line on the server's stdout, so a log collector keeps a copy the database cannot erase. Target agents log every job on their own stdout.
 
 ## Sessions and browser
 
@@ -98,9 +125,10 @@ Each deployment runs in its own Job:
 - `allowPrivilegeEscalation: false`, read-only root filesystem, all capabilities dropped,
 - writable only `/secrets` (memory, 16 MiB) and `/tmp` (1 GiB),
 - memory limit 512 MiB,
-- its service account has no Kubernetes permissions; the token only serves the Vault login.
+- runs in `simple-cd-executors` as the service account named like its target; that account has no Kubernetes permissions, its token only serves the Vault login.
 
-The server's own service account may only manage Jobs and read pods and logs in its namespace.
+The server's own service account may only manage Jobs, read pods and logs and get service accounts in `simple-cd-executors`.
+Push targets need `defaults.push` or a project's `push: true`, so a server cannot start Jobs for targets that run through target agents.
 
 ## SSH
 
@@ -110,14 +138,20 @@ The server's own service account may only manage Jobs and read pods and logs in 
 
 ## Kubernetes targets
 
-- Normal Helm targets use a service account with `admin` in one namespace.
-- Preview targets need wider rights; run them in a separate cluster without production workloads, see [target clusters](target-clusters.md#preview-clusters).
+- A Helm target agent runs in its own namespace `simple-cd-agent-<id>` (Pod Security `restricted`) with `admin` in the target namespace only. Nothing deployed into the target namespace can start a pod with the agent's service account and take its Vault identity.
+- A preview target agent gets no cluster-wide `admin`. It creates `pr-*` namespaces with its own labels, binds itself to `admin` there, and a `ValidatingAdmissionPolicy` holds it to its own preview namespaces. On Rancher it also needs `updatepsa` on projects, because Rancher's webhook refuses Pod Security labels otherwise; the admission policy still keeps it in its own namespaces. It proves the policy with a dry-run RoleBinding before it takes preview jobs. Needs Kubernetes 1.30.
+- Target namespaces should enforce a Pod Security level; the `target` module sets `baseline` and warns on `restricted`.
+- Push Helm targets use a kubeconfig with `admin` in one namespace. Push preview targets need wider rights; run them in a separate cluster without production workloads, see [target clusters](target-clusters.md#preview-clusters).
 - simple-cd never adopts or deletes a namespace that lacks its labels `cd/managed=true`, `cd/target` and `cd/pr`.
 
 ## Known limits
 
-- One Vault role for all executor Jobs: every Job can read every secret below `secret/cd/`.
-  With Ansible `source: repo` the playbook comes from the application repository and runs inside that Job, so everyone who can get a commit deployed to such a target can read all deployment secrets. Use an external Git source that only operators can push to unless you trust all developers of the project that far, see [Ansible](ansible.md#playbook-source).
+- The server creates the executor Jobs and picks their service account, so a compromised server can still read push targets' secrets through Jobs. Prefer target agents.
+- With Ansible `source: repo` the playbook comes from the application repository and runs inside the Job, so everyone who can get a commit deployed to such a target can read that target's secret. Use an external Git source that only operators can push to unless you trust all developers of the project that far, see [Ansible](ansible.md#playbook-source).
+- Several Compose target agents on one VM do not protect each other: each has the Docker socket, which is root on the VM, and can read the other agents' AppRole files.
+- Jobs of one target agent (several previews at once) share one pod. Secrets, `HOME` and registry logins stay per job.
+- Whoever applies the Terraform modules holds admin rights on simple-cd's objects in Vault, on the target clusters and on the configuration at once. Protect the state and the pipeline like the configuration repository.
+- The chart's NetworkPolicy for the server pod is off by default (`networkPolicy.enabled`), because its egress rules depend on where Postgres, Keycloak, Vault, GitHub and the registries are; turn it on with those rules.
 - Roles are read at login and stay valid until the session expires (`SIMPLECD_SESSION_TTL`, default 4 hours). To lock someone out at once, remove the role in Keycloak and delete their sessions: `DELETE FROM sessions WHERE username = '<name>';`.
 - Webhook processing happens in memory after the `202` answer; a crash in between loses the event until it is redelivered.
 - Locks coordinate people; they are not an access control.

@@ -32,5 +32,11 @@ Every call carries an HMAC-SHA256 signature; runs from forks and from repositori
 
 Provided by the Delivery Rules inside the server, used by the Delivery API, the Artifact Intake and the Deployment Scheduler.
 It is the only place that decides whether a deployment may start, and it builds the job specification the executor receives.
+For a target with a target agent it refuses a deploy while the agent is offline (`409 agent_offline`) and lets auto-deploys and preview teardowns wait.
 
 ![UML interface of the Delivery Rules Service](uml/services/delivery-rules-service.svg)
+
+## Agent Job Service
+
+Provided by the Job Launcher together with the `/agent/v1` routes of the server, used by the simple-cd Target Agent.
+The [target agent protocol](../reference/agent-protocol.md) specifies it: a Server-Sent Events stream with `target`, `job`, `cancel` and `ping` events, and `POST` requests for `report`, `ack`, `log` and `finish`, each with a Vault identity token.
