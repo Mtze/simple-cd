@@ -155,8 +155,8 @@ func helmValues(t config.Target, a *store.Artifact) (map[string]any, error) {
 		}
 		layers = append(layers, v)
 	}
-	if t.Values.Inline != nil {
-		layers = append(layers, t.Values.Inline)
+	if t.Values != nil {
+		layers = append(layers, t.Values)
 	}
 	return repoconfig.Merge(layers...), nil
 }
@@ -184,10 +184,10 @@ func Snapshot(t config.Target, a *store.Artifact) (string, error) {
 	return "", nil
 }
 
-// BuildSpec turns a deployment into the executor's input.
+// BuildSpec turns a deployment into the executor's input. It names no
+// secrets: the executor reads the target's own Vault path.
 func BuildSpec(cfg *config.Config, t config.Target, a *store.Artifact, d *store.Deployment, repoURL string) (executor.Spec, error) {
 	spec := executor.Spec{DeploymentID: d.ID, Kind: d.Kind, Type: t.Type, TargetID: t.ID, Repo: t.Project}
-	vault := func(ref string) string { return strings.TrimPrefix(ref, "vault:") }
 
 	if d.Kind == store.KindTeardown {
 		pr, err := strconv.Atoi(d.Slot)
@@ -195,8 +195,8 @@ func BuildSpec(cfg *config.Config, t config.Target, a *store.Artifact, d *store.
 			return spec, fmt.Errorf("teardown is only possible for preview slots")
 		}
 		spec.Helm = &executor.HelmSpec{
-			ClusterSecret: vault(t.Cluster), Namespace: PreviewNamespace(t.Project, pr),
-			Release: t.Release, Preview: true, Labels: PreviewLabels(t, pr),
+			Namespace: PreviewNamespace(t.Project, pr),
+			Release:   t.Release, Preview: true, Labels: PreviewLabels(t, pr),
 		}
 		return spec, nil
 	}
@@ -204,6 +204,9 @@ func BuildSpec(cfg *config.Config, t config.Target, a *store.Artifact, d *store.
 		return spec, fmt.Errorf("deployment %d has no artifact", d.ID)
 	}
 	spec.SHA = a.SHA
+	for _, img := range a.Manifest.Images {
+		spec.Images = append(spec.Images, img.Ref)
+	}
 	switch t.Type {
 	case config.TypeHelm:
 		values, err := helmValues(t, a)
@@ -215,11 +218,10 @@ func BuildSpec(cfg *config.Config, t config.Target, a *store.Artifact, d *store.
 			return spec, fmt.Errorf("placeholders without a value: %s", strings.Join(missing, ", "))
 		}
 		h := &executor.HelmSpec{
-			ClusterSecret: vault(t.Cluster), Namespace: namespaceFor(t, a), Release: t.Release,
+			Namespace: namespaceFor(t, a), Release: t.Release,
 			Chart: a.RepoConfig.Helm.Chart, Version: a.Manifest.Helm.Version,
-			Values: values, ValuesSecret: vault(t.Values.Vault), Set: set,
-			RegistrySecret: vault(t.RegistryCredentials),
-			Timeout:        helmTimeout(cfg.JobTimeout(t)).String(),
+			Values: values, Set: set,
+			Timeout: helmTimeout(cfg.JobTimeout(t)).String(),
 		}
 		if t.Preview && a.PR != nil {
 			h.Preview = true
@@ -239,7 +241,7 @@ func BuildSpec(cfg *config.Config, t config.Target, a *store.Artifact, d *store.
 		if content == nil {
 			return spec, fmt.Errorf("compose file missing")
 		}
-		spec.Compose = &executor.ComposeSpec{Host: t.Host, Dir: t.Dir, SSHSecret: vault(t.SSH), ComposeFile: *content, Env: env}
+		spec.Compose = &executor.ComposeSpec{Host: t.Host, Dir: t.Dir, ComposeFile: *content, Env: env}
 	case config.TypeAnsible:
 		an := t.Ansible
 		images := map[string]any{}
@@ -248,8 +250,7 @@ func BuildSpec(cfg *config.Config, t config.Target, a *store.Artifact, d *store.
 		}
 		s := &executor.AnsibleSpec{
 			RepoURL: an.Source, Ref: an.Ref, Playbook: an.Playbook, Inventory: an.Inventory,
-			CredentialsSecret: vault(an.Credentials),
-			ExtraVars:         map[string]any{"cd_images": images, "cd_sha": a.SHA, "cd_target": t.ID, "cd_repo": a.Repo},
+			ExtraVars: map[string]any{"cd_images": images, "cd_sha": a.SHA, "cd_target": t.ID, "cd_repo": a.Repo},
 		}
 		if an.Source == "repo" {
 			s.RepoURL, s.Ref, s.Playbook = repoURL, a.SHA, a.RepoConfig.Ansible.Playbook

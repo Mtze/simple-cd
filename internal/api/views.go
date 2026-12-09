@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Mtze/simple-cd/internal/agentapi"
 	"github.com/Mtze/simple-cd/internal/config"
 	"github.com/Mtze/simple-cd/internal/core"
 	"github.com/Mtze/simple-cd/internal/store"
@@ -27,7 +29,26 @@ type targetView struct {
 	Current             *deployedView      `json:"current,omitempty"`
 	Active              []deploymentView   `json:"active"`
 	Permissions         core.Permissions   `json:"permissions"`
+	Agent               *agentView         `json:"agent,omitempty"` // only targets with a target agent
+	State               []slotView         `json:"state,omitempty"`
 	Access              core.Access        `json:"access"`
+}
+
+// agentView is the newest run of a target's agent.
+type agentView struct {
+	Online   bool             `json:"online"`
+	LastSeen *time.Time       `json:"lastSeen,omitempty"`
+	Version  string           `json:"version,omitempty"`
+	Host     string           `json:"host,omitempty"`
+	Ready    bool             `json:"ready"` // online and every check passed
+	Checks   []agentapi.Check `json:"checks"`
+}
+
+// slotView is the install state of one slot with its drift.
+type slotView struct {
+	agentapi.Slot
+	ReportedAt time.Time `json:"reportedAt"`
+	Drift      []string  `json:"drift"`
 }
 
 type maintenanceView struct {
@@ -116,6 +137,8 @@ type snapshot struct {
 	current   map[string]*store.Deployment
 	artifacts map[int64]*store.Artifact
 	now       time.Time
+	runs      map[string][]store.AgentRun // newest first
+	slots     map[string][]store.TargetSlotState
 }
 
 func (s *Server) loadSnapshot(ctx context.Context) (*snapshot, error) {
@@ -133,6 +156,22 @@ func (s *Server) loadSnapshot(ctx context.Context) (*snapshot, error) {
 	}
 	for _, d := range active {
 		snap.active[d.TargetID] = append(snap.active[d.TargetID], d)
+	}
+	runs, err := s.Store.AgentRuns(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	snap.runs = map[string][]store.AgentRun{}
+	for _, r := range runs {
+		snap.runs[r.Target] = append(snap.runs[r.Target], r)
+	}
+	slots, err := s.Store.AgentState(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	snap.slots = map[string][]store.TargetSlotState{}
+	for _, sl := range slots {
+		snap.slots[sl.Target] = append(snap.slots[sl.Target], sl)
 	}
 	return snap, nil
 }
@@ -177,6 +216,45 @@ func (s *Server) targetView(ctx context.Context, snap *snapshot, u core.User, t 
 			cur.SHA, cur.RefName, cur.Source, cur.PR, cur.PRTitle = a.SHA, a.RefName, a.Source, a.PR, a.PRTitle
 		}
 		v.Current = cur
+	}
+	if t.Agent {
+		v.Agent = agentOf(snap.runs[t.ID])
+		for _, sl := range snap.slots[t.ID] {
+			v.State = append(v.State, s.slotView(ctx, snap, t, sl))
+		}
+	}
+	return v
+}
+
+func agentOf(runs []store.AgentRun) *agentView {
+	v := &agentView{Checks: []agentapi.Check{}}
+	if len(runs) == 0 {
+		return v
+	}
+	r := runs[0]
+	v.LastSeen, v.Version, v.Host = &r.LastSeen, r.Version, r.Host
+	v.Online = r.Now.Sub(r.LastSeen) < agentapi.OnlineWindow
+	json.Unmarshal(r.Checks, &v.Checks)
+	v.Ready = v.Online && len(v.Checks) > 0
+	for _, c := range v.Checks {
+		v.Ready = v.Ready && c.OK
+	}
+	return v
+}
+
+func (s *Server) slotView(ctx context.Context, snap *snapshot, t config.Target, sl store.TargetSlotState) slotView {
+	v := slotView{ReportedAt: sl.ReportedAt, Drift: []string{}}
+	json.Unmarshal(sl.Report, &v.Slot)
+	last := snap.current[t.ID]
+	if t.Preview || last == nil || last.Slot != sl.Slot {
+		last, _ = s.Store.LastSucceeded(ctx, t.ID, sl.Slot)
+	}
+	var a *store.Artifact
+	if last != nil {
+		a = snap.artifact(ctx, s.Store, last.ArtifactID)
+	}
+	if d := core.Drift(last, a, v.Slot); d != nil {
+		v.Drift = d
 	}
 	return v
 }

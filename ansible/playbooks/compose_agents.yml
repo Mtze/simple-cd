@@ -1,0 +1,6 @@
+---
+- name: Install simple-cd target agents for Compose targets
+  hosts: simple_cd_compose_agents
+  become: true
+  roles:
+    - mtze.simple_cd.compose_agent

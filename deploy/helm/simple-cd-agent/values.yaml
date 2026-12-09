@@ -1,0 +1,51 @@
+# Install one release per target into the agent's own namespace
+# simple-cd-agent-<target-id>, which the chart does not create.
+
+# Namespace the agent deploys into. Required unless previews is true.
+targetNamespace: ""
+
+# Preview target: the agent creates and deletes pr-* namespaces instead of
+# using targetNamespace. Needs Kubernetes 1.30 for the admission policy.
+previews: false
+
+# Pod Security level the agent enforces on the preview namespaces it creates.
+previewPodSecurity: baseline
+
+# URL of the simple-cd server. Required.
+server: ""
+
+vault:
+  address: ""        # required
+  auth: ""           # required, jwt:<mount>/<role>
+  kvMount: secret
+  prefix: simple-cd
+
+# Allowed registry prefixes for charts, e.g. [ghcr.io/example/]. Required.
+registries: []
+
+# Jobs the agent runs at once.
+slots: 2
+
+# Equals the job timeout, so a rollout lets running deployments finish.
+terminationGracePeriodSeconds: 1800
+
+# Optional ConfigMap with a private CA for the server, Vault and registries.
+ca:
+  configMap: ""
+  key: ca.crt
+
+image:
+  repository: ghcr.io/mtze/simple-cd-executor
+  tag: ""            # defaults to the chart's appVersion
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+replicaCount: 1
+
+resources:
+  requests: {cpu: 50m, memory: 128Mi}
+  limits: {memory: 512Mi}
+
+# Additional environment variables for the agent.
+extraEnv: []

@@ -47,3 +47,29 @@ describe('AdminPage roles', () => {
     });
   });
 });
+
+describe('AdminPage agents', () => {
+  it('lists agents with status and checks', async () => {
+    window.history.replaceState(null, '', '/admin?tab=agents');
+    const seen = new Date().toISOString();
+    mockFetch({
+      'GET /api/admin/agents': () =>
+        json(200, {
+          vaultError: 'connection refused',
+          agents: [
+            { target: 'app-test', configured: true, type: 'helm', agent: { online: true, ready: false, host: 'node-1', version: '1.2.0', lastSeen: seen, checks: [{ name: 'kubernetes', ok: false, detail: 'forbidden' }] }, runs: [] },
+            { target: 'ghost', configured: false, agent: { online: false, ready: false, lastSeen: seen, checks: [] }, runs: [] },
+            { target: 'new-one', configured: true, type: 'compose', agent: { online: false, ready: false, checks: [] }, runs: [] },
+          ],
+        }),
+    });
+    renderWithMe(<AdminPage />, { ...ME, isAdmin: true });
+
+    expect(await screen.findByText('node-1')).toBeTruthy();
+    expect(screen.getByText('agent not ready')).toBeTruthy();
+    expect(screen.getByText(/failed kubernetes/)).toBeTruthy();
+    expect(screen.getByText('not in the configuration')).toBeTruthy();
+    expect(screen.getByText('never connected')).toBeTruthy();
+    expect(screen.getByText(/Vault is not reachable/)).toBeTruthy();
+  });
+});

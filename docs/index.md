@@ -28,7 +28,9 @@ It sees the artifacts your workflows publish, checks that they are complete, and
 - **Live logs:** executor output streams to the browser while the deploy runs.
 - **GitHub integration:** deployments appear on the commit and in the pull request timeline.
 - **Roles from Keycloak:** per project developer and maintainer roles, an optional extra role per target and a platform admin role.
-- **Secrets stay in Vault:** the executor Job reads them itself, they never pass through the server or etcd.
+- **Target agents:** a small program at the cluster or VM connects out to simple-cd, deploys there and reports health and drift. No kubeconfig, no SSH key, no inbound access.
+- **Secrets stay in Vault:** one secret per target, readable only by that target's target agent or executor Job; they never pass through the server or etcd.
+- **Setup with Terraform:** two modules create everything in Vault and install the target agents.
 - **Audit log:** every deploy, lock, maintenance switch and login.
 
 ## How it fits together
@@ -40,7 +42,7 @@ It sees the artifacts your workflows publish, checks that they are complete, and
 3. When the run finishes, GitHub sends a `workflow_run` webhook to the simple-cd **GitHub App**.
 4. simple-cd downloads `deploy.json`, reads [`.cd.yaml`](reference/cd-yaml.md) at the same commit, checks the registry and stores the artifact.
 5. A user clicks Deploy, or an auto-deploy rule fires.
-6. simple-cd starts an **executor** as a Kubernetes Job, which logs in to Vault and runs `helm`, `docker compose` over SSH, or `ansible-playbook` against the **target**.
+6. The **target agent** of the target takes the deployment, reads the target's secrets from Vault and runs `helm` or `docker compose` at the **target**. For push targets and Ansible, simple-cd starts an **executor** as a Kubernetes Job instead, which reaches the target over the Kubernetes API or SSH.
 
 ## Where to start
 
@@ -60,13 +62,16 @@ It sees the artifacts your workflows publish, checks that they are complete, and
 | Project | One GitHub repository (`owner/repo`). It may build several images. |
 | Target | A place to deploy to: a Helm release, a Compose VM or an Ansible inventory. Each target belongs to one project and has a stable `id`. |
 | Artifact | What one commit published: `deploy.json` plus the `.cd.yaml` snapshot at that commit. |
-| Deployment | One run of the executor for one artifact on one target. A teardown of a preview is a deployment too. |
+| Deployment | One run of the executor for one artifact on one target, in a target agent or an executor Job. A teardown of a preview is a deployment too. |
 | Slot | Where at most one deployment runs at a time: the target, or for preview targets the pair of target and pull request. |
 | Lock | A time-limited claim on a lockable target by the person who deployed. |
 | Maintenance | A manual block on a target. Nobody deploys while it is on. |
 | Preview | A Helm deployment of a pull request into its own namespace. |
 | Auto-deploy | A deployment started by GitHub instead of a person. |
-| Executor | The program that runs one deployment inside a Kubernetes Job. |
+| Executor | The code that runs one deployment: inside a target agent, or inside a Kubernetes Job for a push target. |
+| Target agent | A program at a Helm cluster or Compose VM that connects out to simple-cd, runs the deployments of exactly one target and reports its install state. Not to be confused with coding agents that use MCP. |
+| Push target | A target without a target agent (`push: true`, and every Ansible target): an executor Job next to the server reaches it with credentials from Vault. |
+| Drift | A difference between what runs at a target and its last successful deployment, such as another image digest or a newer Helm revision. Shown, never blocking. |
 | Platform admin | The role that may do everything in every project. |
 | Developer, maintainer | The two project roles. |
 

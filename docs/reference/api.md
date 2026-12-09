@@ -10,6 +10,7 @@ nav_order: 4
 The UI talks to the server through this JSON API. All endpoints live under
 `/api` and need a session cookie, except the login endpoints, the health
 checks and the GitHub webhook.
+Target agents use their own routes under `/agent/v1`, see the [target agent protocol](agent-protocol.md).
 
 1. TOC
 {:toc}
@@ -44,7 +45,7 @@ checks and the GitHub webhook.
 | 403 | `forbidden` | missing permission |
 | 403 | `csrf` | missing `X-Requested-With` header or foreign `Origin` |
 | 404 | `not_found` | unknown project, target, artifact, deployment, preview or endpoint |
-| 409 | `confirmation_required`, `plan_changed`, `locked`, `maintenance`, `slot_busy`, `not_active` | see the endpoints |
+| 409 | `confirmation_required`, `plan_changed`, `locked`, `maintenance`, `slot_busy`, `agent_offline`, `not_active` | see the endpoints |
 | 422 | `not_deployable` | the artifact cannot go to the target, with `reasons` |
 | 500 | `internal` | unexpected error, details in the server log |
 | 502 | `registry_unavailable` | the registry check before a deploy could not run |
@@ -75,7 +76,33 @@ type Target = {
   current?: Deployed;            // last successful deploy (non-preview targets)
   active: Deployment[];          // pending or running
   permissions: Permissions;
+  agent?: AgentStatus;           // only targets with a target agent
+  state?: SlotState[];           // install state the target agent reported, per slot
   access: Access;
+};
+
+// The newest run of a target's target agent.
+type AgentStatus = {
+  online: boolean;               // seen within the last 30 seconds
+  lastSeen?: string;
+  version?: string;
+  host?: string;
+  ready: boolean;                // online and every check passed
+  checks: { name: string; ok: boolean; detail?: string }[];
+};
+
+type SlotState = {
+  slot: string;                  // "" or the PR number for previews
+  release?: { status: string; revision: number; chart: string; appVersion: string; updated: string };
+  workloads?: {
+    kind: string;                // Deployment, StatefulSet, DaemonSet or service (Compose)
+    name: string; desired: number; ready: number;
+    state?: string; health?: string; restarts?: number;   // Compose
+    images: string[];            // configured image references
+  }[];
+  error?: string;
+  reportedAt: string;
+  drift: string[];               // how the slot differs from its last successful deployment
 };
 
 type Deployed = {
@@ -103,6 +130,7 @@ type Deployment = {
   createdAt: string;
   startedAt?: string;
   finishedAt?: string;
+  revision?: number;             // Helm revision a target agent reported after a successful deploy
   artifact?: ArtifactBrief;
 };
 
@@ -146,10 +174,12 @@ type User = { username: string; name: string; email: string; roles: string[] };
 ```json
 { "user": { "username": "alice", "name": "Alice", "email": "a@x", "roles": ["project:org/app:developer"] },
   "isAdmin": false, "roleRefreshSeconds": 300,
-  "configError": "only for platform admins, when the last config reload failed" }
+  "configError": "only for platform admins, when the last config reload failed",
+  "vaultError": "only for platform admins, while Vault does not answer: Vault unreachable since ..." }
 ```
 
 `roleRefreshSeconds` says how fast role changes in Keycloak reach the session; `0` means at the next login.
+`configError` also names a push target on a server without push runner (`SIMPLECD_EXECUTOR_IMAGE` empty).
 
 ### `GET /api/projects`
 
@@ -213,6 +243,7 @@ Without `digest`, `confirm: true` says the user saw the diff instead.
   - `code: "locked"`, `holder`, `until`
   - `code: "maintenance"`
   - `code: "slot_busy"`
+  - `code: "agent_offline"` (the target agent was not seen in the last 30 seconds; the message says since when, and names Vault when it does not answer)
 - `422` `code: "not_deployable"`, `reasons: string[]`
 - `502` `code: "registry_unavailable"`
 
@@ -256,7 +287,7 @@ For finished deployments the stored log is sent at once, followed by `end`.
 the target, or a platform admin. For an orphaned preview (target no longer in
 the config) only platform admins may call it, and it only marks the preview as
 deleted; the namespace has to be removed by hand. `409` `code: "not_active"` if
-the preview is not active.
+the preview is not active, `409` `code: "agent_offline"` if the target agent is offline.
 
 ### `GET /api/admin/audit?before={id}` (platform admin)
 
@@ -281,6 +312,27 @@ The Keycloak client roles the configuration uses: `platform-admin`, `viewer`, th
 }
 ```
 
+### `GET /api/admin/agents` (platform admin)
+
+One row per target with a target agent in the configuration, and one per target agent that connected for a target the configuration does not have (yet), with `configured: false`.
+`runs` lists the target agent processes, newest first.
+
+```ts
+type AgentList = {
+  agents: {
+    target: string;
+    configured: boolean;
+    type?: "helm" | "compose";
+    project?: string;
+    agent: AgentStatus;
+    runs: { target: string; run: string; host: string; slots: number; version: string;
+            checks: { name: string; ok: boolean; detail?: string }[];
+            connectedAt: string; lastSeen: string }[];
+  }[];
+  vaultError?: string;           // while Vault does not answer
+};
+```
+
 ### Auth
 
 - `GET /auth/login?return=/path` starts the OIDC login (authorization code with PKCE).
@@ -293,6 +345,12 @@ The Keycloak client roles the configuration uses: `platform-admin`, `viewer`, th
 
 - `POST /mcp` the [MCP endpoint](mcp.md) for coding agents, with Keycloak bearer tokens instead of the session cookie.
 - `GET /.well-known/oauth-protected-resource` (also with `/mcp` appended) the OAuth protected resource metadata (RFC 9728) that points MCP clients to Keycloak.
+
+### Target agents
+
+`/agent/v1/` serves target agents only.
+It takes Vault identity tokens, never cookies or Keycloak tokens, and has no `X-Requested-With` check.
+See the [target agent protocol](agent-protocol.md).
 
 ### Other
 

@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 	"github.com/Mtze/simple-cd/internal/registry"
 	"github.com/Mtze/simple-cd/internal/runner"
 	"github.com/Mtze/simple-cd/internal/store"
+	"github.com/Mtze/simple-cd/internal/vault"
 	"github.com/Mtze/simple-cd/internal/worker"
 	"github.com/Mtze/simple-cd/web"
 )
@@ -45,13 +47,28 @@ func main() {
 		err = validate(os.Args[2:])
 	case "migrate":
 		err = migrate()
+	case "vault":
+		err = vaultCmd(os.Args[2:])
 	default:
-		err = fmt.Errorf("unknown command %q (serve, validate, migrate)", cmd)
+		err = fmt.Errorf("unknown command %q (serve, validate, migrate, vault)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
+}
+
+// vaultCmd holds helpers for setting up Vault.
+func vaultCmd(args []string) error {
+	if len(args) != 1 || args[0] != "jwt-config" {
+		return errors.New("usage: kubectl get --raw /openid/v1/jwks | simple-cd vault jwt-config")
+	}
+	keys, err := vault.JWKSToPEM(os.Stdin)
+	if err != nil {
+		return err
+	}
+	fmt.Print(keys)
+	return nil
 }
 
 func validate(args []string) error {
@@ -66,7 +83,56 @@ func validate(args []string) error {
 	return nil
 }
 
-// env reads a setting; NAME_FILE takes precedence so secrets can come from mounted files.
+// fromVault holds the server's own secrets from Vault, by setting name.
+var fromVault = map[string]string{}
+
+// serverSecretKeys maps the keys of the server's Vault secret to settings.
+var serverSecretKeys = map[string]string{
+	"database_url":          "SIMPLECD_DATABASE_URL",
+	"oidc_client_secret":    "SIMPLECD_OIDC_CLIENT_SECRET",
+	"github_private_key":    "SIMPLECD_GITHUB_PRIVATE_KEY",
+	"github_webhook_secret": "SIMPLECD_GITHUB_WEBHOOK_SECRET",
+	"registry_auth":         "SIMPLECD_REGISTRY_AUTH",
+}
+
+// loadServerSecrets reads the server's own secret from Vault when
+// SIMPLECD_VAULT_SERVER_ROLE is set. A setting in the environment wins.
+// shortcut: read once at start and checked against the targets configured
+// then, restart after a rotation; re-read on a timer when that is needed.
+func loadServerSecrets(ctx context.Context, cfg *config.Config) error {
+	role := env("SIMPLECD_VAULT_SERVER_ROLE", "")
+	if role == "" {
+		return nil
+	}
+	addr := env("VAULT_ADDR", "")
+	if addr == "" {
+		return errors.New("SIMPLECD_VAULT_SERVER_ROLE needs VAULT_ADDR")
+	}
+	c := vault.New(addr, vault.JWT(env("SIMPLECD_VAULT_AUTH_MOUNT", "simple-cd-kubernetes"), role,
+		env("SIMPLECD_SA_TOKEN_FILE", "/var/run/secrets/kubernetes.io/serviceaccount/token")))
+	c.Namespace = env("VAULT_NAMESPACE", "")
+	var ids []string
+	for _, t := range cfg.Targets {
+		ids = append(ids, t.ID)
+	}
+	secrets, err := vault.ServerSecrets(ctx, c, vault.LayoutFromEnv(os.Getenv), ids)
+	if err != nil {
+		return err
+	}
+	for key, value := range secrets {
+		name, ok := serverSecretKeys[key]
+		if !ok {
+			slog.Warn("unknown key in the server's Vault secret", "key", key)
+			continue
+		}
+		fromVault[name] = value
+	}
+	slog.Info("read the server's secrets from Vault", "keys", len(fromVault))
+	return nil
+}
+
+// env reads a setting; NAME_FILE takes precedence so secrets can come from
+// mounted files, then the environment, then the server's secret in Vault.
 func env(name, def string) string {
 	if f := os.Getenv(name + "_FILE"); f != "" {
 		data, err := os.ReadFile(f)
@@ -77,6 +143,9 @@ func env(name, def string) string {
 		return strings.TrimSpace(string(data))
 	}
 	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	if v := fromVault[name]; v != "" {
 		return v
 	}
 	return def
@@ -106,19 +175,24 @@ func migrate() error {
 }
 
 func serve() error {
-	if err := required("SIMPLECD_CONFIG", "SIMPLECD_DATABASE_URL", "SIMPLECD_BASE_URL",
-		"SIMPLECD_OIDC_ISSUER", "SIMPLECD_OIDC_CLIENT_ID", "SIMPLECD_OIDC_CLIENT_SECRET",
-		"SIMPLECD_GITHUB_APP_ID", "SIMPLECD_GITHUB_PRIVATE_KEY", "SIMPLECD_GITHUB_WEBHOOK_SECRET"); err != nil {
+	if err := required("SIMPLECD_CONFIG"); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	baseURL := strings.TrimSuffix(env("SIMPLECD_BASE_URL", ""), "/")
-
 	cfg, err := config.NewHolder(env("SIMPLECD_CONFIG", ""))
 	if err != nil {
 		return err
 	}
+	if err := loadServerSecrets(ctx, cfg.Get()); err != nil {
+		return fmt.Errorf("server secrets from Vault: %w", err)
+	}
+	if err := required("SIMPLECD_DATABASE_URL", "SIMPLECD_BASE_URL",
+		"SIMPLECD_OIDC_ISSUER", "SIMPLECD_OIDC_CLIENT_ID", "SIMPLECD_OIDC_CLIENT_SECRET",
+		"SIMPLECD_GITHUB_APP_ID", "SIMPLECD_GITHUB_PRIVATE_KEY", "SIMPLECD_GITHUB_WEBHOOK_SECRET"); err != nil {
+		return err
+	}
+	baseURL := strings.TrimSuffix(env("SIMPLECD_BASE_URL", ""), "/")
 	go cfg.Watch(ctx, 10*time.Second)
 
 	st, err := store.Open(ctx, env("SIMPLECD_DATABASE_URL", ""))
@@ -169,11 +243,23 @@ func serve() error {
 		if reg.Credentials, err = registry.LoadDockerConfig(f); err != nil {
 			return err
 		}
+	} else if a := fromVault["SIMPLECD_REGISTRY_AUTH"]; a != "" {
+		if reg.Credentials, err = registry.ParseDockerConfig([]byte(a)); err != nil {
+			return err
+		}
 	}
 
-	run, err := newRunner(baseURL)
+	push, err := newRunner(baseURL)
 	if err != nil {
 		return err
+	}
+	if push == nil {
+		slog.Info("SIMPLECD_EXECUTOR_IMAGE is empty: deploying through target agents only")
+	}
+	run := &runner.Switch{Push: push, Agent: &runner.Agent{Store: st, Config: cfg}}
+	vh := &vaultHealth{}
+	if addr := env("VAULT_ADDR", ""); addr != "" {
+		go vh.watch(ctx, vault.New(addr, nil))
 	}
 
 	var checker core.RegistryChecker = reg
@@ -181,7 +267,7 @@ func serve() error {
 		slog.Warn("registry checks are off: for local development only")
 		checker = nil
 	}
-	svc := &core.Service{Store: st, Config: cfg, Registry: checker, Notifier: reporter}
+	svc := &core.Service{Store: st, Config: cfg, Registry: checker, Notifier: reporter, VaultDown: vh.down}
 	gitHost := env("SIMPLECD_GIT_SSH_HOST", "github.com")
 	w := &worker.Worker{
 		Store: st, Config: cfg, Core: svc, Runner: run, Reporter: reporter,
@@ -189,8 +275,14 @@ func serve() error {
 	}
 	go w.Run(ctx)
 
-	events := &api.Hub{}
-	go st.Listen(ctx, events.Publish)
+	events, wakes := &api.Hub{}, &api.Wakes{}
+	go st.Listen(ctx, func(e store.Event) {
+		if e.Kind == store.EventAgent {
+			wakes.Wake(e.Target)
+			return
+		}
+		events.Publish(e)
+	})
 
 	srv := &api.Server{
 		Store: st, Config: cfg, Core: svc, Auth: authn, Runner: run, BaseURL: baseURL, Events: events,
@@ -199,6 +291,7 @@ func serve() error {
 		WebhookSecret: []byte(env("SIMPLECD_GITHUB_WEBHOOK_SECRET", "")), UI: web.Dist(),
 		Ingest: &ingest.Ingester{Config: cfg, Store: st, Core: svc, Registry: checker,
 			GitHub: func(id int64) ingest.RepoAPI { return app.Client(id) }},
+		Agents: &auth.AgentVerifier{VaultAddr: env("VAULT_ADDR", "")}, Wakes: wakes, Shutdown: ctx, NoPush: push == nil,
 	}
 	httpSrv := &http.Server{
 		Addr: env("SIMPLECD_LISTEN", ":8080"), Handler: srv.Handler(),
@@ -220,7 +313,8 @@ func serve() error {
 // executorEnv collects the settings passed through to every executor run.
 func executorEnv() map[string]string {
 	out := map[string]string{}
-	for _, k := range []string{"VAULT_ADDR", "VAULT_NAMESPACE", "SIMPLECD_VAULT_ROLE", "SIMPLECD_VAULT_AUTH_MOUNT", "SIMPLECD_REGISTRY_PLAIN_HTTP"} {
+	for _, k := range []string{"VAULT_ADDR", "VAULT_NAMESPACE", "SIMPLECD_VAULT_ROLE", "SIMPLECD_VAULT_AUTH_MOUNT",
+		"SIMPLECD_VAULT_KV_MOUNT", "SIMPLECD_VAULT_PREFIX", "SIMPLECD_REGISTRY_PLAIN_HTTP"} {
 		if v := os.Getenv(k); v != "" {
 			out[k] = v
 		}
@@ -228,22 +322,58 @@ func executorEnv() map[string]string {
 	return out
 }
 
+// vaultHealth asks Vault's sys/health every 30 seconds, for the admin
+// banner and the reason in "target agent offline".
+type vaultHealth struct {
+	mu    sync.Mutex
+	since time.Time
+	err   error
+}
+
+func (v *vaultHealth) watch(ctx context.Context, c *vault.Client) {
+	for {
+		err := c.Health(ctx)
+		v.mu.Lock()
+		if err != nil && v.err == nil {
+			v.since = time.Now()
+			slog.Warn("vault unreachable", "err", err)
+		}
+		v.err = err
+		v.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(30 * time.Second):
+		}
+	}
+}
+
+func (v *vaultHealth) down() string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.err == nil {
+		return ""
+	}
+	return fmt.Sprintf("Vault unreachable since %s: %v", v.since.UTC().Format(time.RFC3339), v.err)
+}
+
+// newRunner returns the push runner, or nil when the server deploys through
+// target agents only.
 func newRunner(baseURL string) (runner.Runner, error) {
 	switch mode := env("SIMPLECD_RUNNER", "kubernetes"); mode {
 	case "kubernetes":
+		if env("SIMPLECD_EXECUTOR_IMAGE", "") == "" {
+			return nil, nil
+		}
 		k, err := runner.InCluster()
 		if err != nil {
 			return nil, err
 		}
 		k.Image = env("SIMPLECD_EXECUTOR_IMAGE", "")
 		k.AnsibleImage = env("SIMPLECD_EXECUTOR_ANSIBLE_IMAGE", k.Image)
-		k.ServiceAccount = env("SIMPLECD_EXECUTOR_SERVICE_ACCOUNT", "simple-cd-executor")
 		k.Env = executorEnv()
 		if ns := env("SIMPLECD_JOB_NAMESPACE", ""); ns != "" {
 			k.Namespace = ns
-		}
-		if k.Image == "" {
-			return nil, errors.New("SIMPLECD_EXECUTOR_IMAGE is required for the kubernetes runner")
 		}
 		return k, nil
 	case "process":

@@ -42,6 +42,8 @@ The worker applies retention every 10 minutes:
 | Deployment logs | `logRetention` (90d) | the log text of deployments that finished this long ago is removed; the deployment record stays |
 | Audit events | `auditRetention` (365d) | deleted |
 | Sessions | session TTL | expired ones are deleted |
+| Target agent jobs and their log chunks | fixed | deleted one day after the deployment finished; the deployment keeps its log |
+| Target agent runs | fixed | deleted when not seen for 7 days |
 
 An artifact that is the last successful deployment of a target or slot, or that a pending or running deployment uses, is never deleted.
 Deleting an artifact keeps its deployments; they just lose the link to it.
@@ -77,11 +79,12 @@ Fix the namespace by hand or remove it; the next retry then succeeds.
 
 1. Read the [changelog](https://github.com/Mtze/simple-cd/blob/main/CHANGELOG.md).
 2. Set the new `image.tag` and `executor.tag` and run `helm upgrade`.
+3. Then update the target agents, see [Target agents](target-agents.md#updating).
 
 Database migrations run automatically when a server starts, guarded by a Postgres advisory lock so replicas do not race.
 To run them ahead of the rollout, run `simple-cd migrate` with `SIMPLECD_DATABASE_URL` set, for example as a one-off Job with the new image.
 
-Running deployments survive a server restart: executor Jobs have stable names (`simple-cd-<deployment id>`) and the new leader picks them up.
+Running deployments survive a server restart: executor Jobs have stable names (`simple-cd-<deployment id>`), jobs of target agents live in Postgres (`agent-<deployment id>`), and the new leader picks them up.
 Webhooks that arrive while a pod shuts down may be lost; redeliver them from the GitHub App settings.
 
 ## Scaling
@@ -121,4 +124,6 @@ Useful messages:
 | `registry checks are off` | `SIMPLECD_REGISTRY_CHECK=off`, never in production |
 | `registry is reached over plain http` | `SIMPLECD_REGISTRY_PLAIN_HTTP` is set, never in production |
 
-The executor log of each deployment is in the UI and, while the Job exists, in `kubectl logs job/simple-cd-<id>`.
+The executor log of each deployment is in the UI and, while the Job exists, in `kubectl -n simple-cd-executors logs job/simple-cd-<id>`.
+A target agent logs every job on its own stdout: `kubectl -n simple-cd-agent-<id> logs deploy/simple-cd-agent` or `docker logs simple-cd-agent-<id>`.
+Every audit event is also a JSON line with the key `audit` on the server's stdout.

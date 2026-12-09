@@ -40,10 +40,11 @@ type Deployment struct {
 	CreatedAt          time.Time  `db:"created_at" json:"createdAt"`
 	StartedAt          *time.Time `db:"started_at" json:"startedAt,omitempty"`
 	FinishedAt         *time.Time `db:"finished_at" json:"finishedAt,omitempty"`
+	Revision           int        `db:"revision" json:"revision,omitempty"` // Helm revision a target agent reported
 }
 
 const deploymentCols = `id, kind, artifact_id, target_id, slot, actor, actor_detail, status, job_name, snapshot,
-	log, error, github_deployment_id, created_at, started_at, finished_at`
+	log, error, github_deployment_id, created_at, started_at, finished_at, revision`
 
 // InsertDeployment creates a pending deployment. It returns ErrSlotBusy when
 // the slot already has a pending or running deployment.

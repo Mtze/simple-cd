@@ -136,4 +136,15 @@ describe('DeployDialog', () => {
     fireEvent.click(await deployButton());
     expect((await screen.findByRole('alert')).textContent).toMatch(/Another deployment is running/);
   });
+
+  it('warns about an offline agent and explains 409 agent_offline', async () => {
+    mockFetch({
+      [PLAN]: () => json(200, plan()),
+      [DEPLOY]: () => json(409, { error: 'offline', code: 'agent_offline' }),
+    });
+    renderWithMe(<DeployDialog target={{ ...target, agent: { online: false, ready: false, checks: [] } }} artifact={artifact} onClose={() => {}} />);
+    expect(await screen.findByText(/target agent of app-test is offline/)).toBeTruthy();
+    fireEvent.click(await deployButton());
+    expect((await screen.findByRole('alert')).textContent).toMatch(/target agent is offline/);
+  });
 });

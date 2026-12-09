@@ -24,17 +24,17 @@ const saDir = "/var/run/secrets/kubernetes.io/serviceaccount"
 // maxSpecBytes stays below the kernel's 128 KiB limit for one environment variable.
 const maxSpecBytes = 120 << 10
 
-// Kube runs executors as Kubernetes Jobs in the server's own namespace,
-// talking to the API server over plain REST (no client-go).
+// Kube runs executors as Kubernetes Jobs, talking to the API server over
+// plain REST (no client-go). Each Job runs as the service account named like
+// its target, so Vault gives it that target's secret and no other.
 type Kube struct {
-	Host           string // https://host:port
-	Namespace      string
-	TokenFile      string // re-read on every request, tokens rotate
-	HTTP           *http.Client
-	Image          string
-	AnsibleImage   string
-	ServiceAccount string
-	Env            map[string]string // passed to the executor, e.g. VAULT_ADDR
+	Host         string // https://host:port
+	Namespace    string // simple-cd-executors in the chart
+	TokenFile    string // re-read on every request, tokens rotate
+	HTTP         *http.Client
+	Image        string
+	AnsibleImage string
+	Env          map[string]string // passed to the executor, e.g. VAULT_ADDR
 }
 
 // InCluster configures the runner from the pod's service account.
@@ -153,7 +153,7 @@ func (k *Kube) Manifest(j Job) (map[string]any, error) {
 				"metadata": map[string]any{"labels": labels},
 				"spec": map[string]any{
 					"restartPolicy":                "Never",
-					"serviceAccountName":           k.ServiceAccount,
+					"serviceAccountName":           j.Spec.TargetID,
 					"automountServiceAccountToken": true, // needed for the Vault login
 					"securityContext": map[string]any{
 						"runAsNonRoot": true, "runAsUser": 10001, "runAsGroup": 10001, "fsGroup": 10001,
@@ -187,6 +187,13 @@ func (k *Kube) Manifest(j Job) (map[string]any, error) {
 func (k *Kube) Start(ctx context.Context, j Job) error {
 	m, err := k.Manifest(j)
 	if err != nil {
+		return err
+	}
+	// Without this check the Job would wait for its pod until the timeout.
+	sa := "/api/v1/namespaces/" + k.Namespace + "/serviceaccounts/" + j.Spec.TargetID
+	if err := k.call(ctx, http.MethodGet, sa, nil, nil); errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("service account %s is missing in namespace %s; the chart creates one per target in its configuration", j.Spec.TargetID, k.Namespace)
+	} else if err != nil {
 		return err
 	}
 	return k.call(ctx, http.MethodPost, k.jobsPath(), m, nil)

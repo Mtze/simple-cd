@@ -1,0 +1,17 @@
+namespace: mtze
+name: simple_cd
+version: 0.1.0
+readme: README.md
+authors:
+  - simple-cd contributors
+description: Installs simple-cd target agents on Docker hosts.
+license:
+  - MIT
+tags:
+  - infrastructure
+  - docker
+  - deployment
+repository: https://github.com/Mtze/simple-cd
+documentation: https://mtze.me/simple-cd/
+build_ignore:
+  - tests

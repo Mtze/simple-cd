@@ -25,8 +25,67 @@ export type Target = {
   current?: Deployed;
   active: Deployment[];
   permissions: Permissions;
+  agent?: AgentStatus; // only targets with a target agent
+  state?: SlotState[];
   access: Access;
 };
+
+// The newest run of a target's agent.
+export type AgentStatus = {
+  online: boolean;
+  lastSeen?: string;
+  version?: string;
+  host?: string;
+  ready: boolean; // online and every check passed
+  checks: AgentCheck[];
+};
+
+export type AgentCheck = { name: string; ok: boolean; detail?: string };
+
+// Install state of one slot ("" or a PR number) as the target agent reported it.
+export type SlotState = {
+  slot: string;
+  release?: { status: string; revision: number; chart: string; appVersion: string; updated: string };
+  workloads?: Workload[];
+  error?: string;
+  reportedAt: string;
+  drift: string[];
+};
+
+export type Workload = {
+  kind: string; // Deployment, StatefulSet, DaemonSet or service
+  name: string;
+  desired: number;
+  ready: number;
+  state?: string;
+  health?: string;
+  restarts?: number;
+  images: string[];
+};
+
+export type AgentRun = {
+  target: string;
+  run: string;
+  host: string;
+  slots: number;
+  version: string;
+  checks: AgentCheck[];
+  connectedAt: string;
+  lastSeen: string;
+};
+
+// One row of Admin > Agents. configured is false for an agent that
+// connected for a target the configuration does not have (yet).
+export type AgentRow = {
+  target: string;
+  configured: boolean;
+  type?: 'helm' | 'compose';
+  project?: string;
+  agent: AgentStatus;
+  runs: AgentRun[];
+};
+
+export type AgentList = { agents: AgentRow[]; vaultError?: string };
 
 export type Deployed = {
   deploymentId: number;
@@ -53,6 +112,7 @@ export type Deployment = {
   createdAt: string;
   startedAt?: string;
   finishedAt?: string;
+  revision?: number; // Helm revision a target agent reported
   artifact?: ArtifactBrief;
 };
 
@@ -98,7 +158,7 @@ export type Preview = {
 
 export type User = { username: string; name: string; email: string; roles: string[] };
 
-export type Me = { user: User; isAdmin: boolean; roleRefreshSeconds: number; configError?: string };
+export type Me = { user: User; isAdmin: boolean; roleRefreshSeconds: number; configError?: string; vaultError?: string };
 
 export type ProjectSummary = { name: string; role: string; targets: Target[]; livePreviews: number };
 export type Project = { name: string; role: string; targets: Target[]; previews: Preview[] };

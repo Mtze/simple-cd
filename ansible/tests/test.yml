@@ -1,0 +1,65 @@
+---
+# Runs the role against this machine with a stand-in image. tests/run.sh sets simple_cd_test_dir and simple_cd_approle_owner.
+- name: Test the compose_agent role
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    simple_cd_install_docker: false
+    simple_cd_target: ansible-test
+    simple_cd_server: https://cd.example.org
+    simple_cd_vault_address: https://vault.example.org
+    simple_cd_registries: [ghcr.io/example/app, docker.io/library/postgres]
+    simple_cd_role_id: test-role-id
+    simple_cd_secret_id: test-secret-id
+    # The pause binary ignores its arguments, so `agent` keeps it running.
+    simple_cd_agent_image: registry.k8s.io/pause
+    simple_cd_agent_version: "3.10"
+    simple_cd_dir: "{{ simple_cd_test_dir }}/opt"
+    simple_cd_approle_file: "{{ simple_cd_test_dir }}/approle"
+    simple_cd_docker_config: "{{ simple_cd_test_dir }}/docker-config.json"
+    simple_cd_ca_file: "{{ simple_cd_test_dir }}/ca.pem"
+    simple_cd_compose_allow: [reverse-proxy=abc123, other=def456]
+  roles:
+    - mtze.simple_cd.compose_agent
+  post_tasks:
+    - name: Inspect the container
+      ansible.builtin.command: docker inspect simple-cd-agent-ansible-test
+      register: inspect
+      changed_when: false
+
+    - name: Check the container settings
+      vars:
+        c: "{{ (inspect.stdout | from_json)[0] }}"
+        env: "{{ dict(c.Config.Env | map('split', '=', 1)) }}"
+        mounts: "{{ dict(c.Mounts | map(attribute='Destination') | zip(c.Mounts | map(attribute='RW'))) }}"
+      ansible.builtin.assert:
+        that:
+          - c.State.Running
+          - c.Config.User == '0:0'
+          - c.Config.Image == 'registry.k8s.io/pause:3.10'
+          - c.Config.Cmd == ['agent']
+          - c.HostConfig.RestartPolicy.Name == 'unless-stopped'
+          - c.Config.Labels['simple-cd.config-hash'] | length == 64
+          - env.SIMPLECD_AGENT_SERVER == 'https://cd.example.org'
+          - env.VAULT_ADDR == 'https://vault.example.org'
+          - env.SIMPLECD_AGENT_VAULT_AUTH == 'approle:simple-cd-approle:/run/approle'
+          - env.SIMPLECD_AGENT_REGISTRIES == 'ghcr.io/example/app,docker.io/library/postgres'
+          - env.SIMPLECD_AGENT_DIR == simple_cd_dir
+          - env.SIMPLECD_VAULT_KV_MOUNT == 'secret'
+          - env.SIMPLECD_VAULT_PREFIX == 'simple-cd'
+          - env.SIMPLECD_AGENT_CA_FILE == '/run/ca.pem'
+          - env.SIMPLECD_AGENT_COMPOSE_ALLOW == 'reverse-proxy=abc123,other=def456'
+          - mounts['/var/run/docker.sock']
+          - mounts[simple_cd_dir]
+          - not mounts['/run/approle']
+          - not mounts['/root/.docker/config.json']
+          - not mounts['/run/ca.pem']
+          - simple_cd_test_secret_id | default('test-secret-id') not in inspect.stdout
+
+    - name: Check the AppRole file
+      ansible.builtin.stat:
+        path: "{{ simple_cd_approle_file }}"
+      register: approle
+      failed_when: approle.stat.mode != '0600'

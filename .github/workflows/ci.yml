@@ -59,9 +59,39 @@ jobs:
         with: {persist-credentials: false}
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
       - run: helm lint deploy/helm/simple-cd --set github.appID=1
-      - run: helm template ci deploy/helm/simple-cd --set github.appID=1 --set httpRoute.enabled=true --set 'httpRoute.parentRefs[0].name=public' --set registryAuth=true > /dev/null
+      - run: helm template ci deploy/helm/simple-cd --set github.appID=1 --set httpRoute.enabled=true --set 'httpRoute.parentRefs[0].name=public' --set networkPolicy.enabled=true > /dev/null
+      - name: agent chart
+        run: |
+          helm lint deploy/helm/simple-cd-agent --set server=https://cd.example.org --set vault.address=https://vault.example.org \
+            --set vault.auth=jwt:simple-cd-jwt-ci/app --set 'registries[0]=ghcr.io/example/' --set targetNamespace=app
+          helm template simple-cd-agent deploy/helm/simple-cd-agent -n simple-cd-agent-app-preview --set previews=true \
+            --set server=https://cd.example.org --set vault.address=https://vault.example.org \
+            --set vault.auth=jwt:simple-cd-jwt-ci/app-preview --set 'registries[0]=ghcr.io/example/' > /dev/null
       - name: cd-publish action tests
         run: bash cd-publish/test.sh
+
+  terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with: {terraform_wrapper: false}
+      - run: terraform fmt -check -recursive deploy/terraform e2e/terraform
+      - name: validate
+        run: |
+          for d in deploy/terraform/vault deploy/terraform/target deploy/terraform/examples/complete e2e/terraform; do
+            terraform -chdir="$d" init -backend=false -input=false >/dev/null
+            terraform -chdir="$d" validate
+          done
+
+  ansible:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: pip install ansible-core
+      - run: bash ansible/tests/run.sh
 
   e2e:
     runs-on: ubuntu-latest
@@ -72,6 +102,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: go.mod}
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with: {terraform_wrapper: false}
       - name: start kind with Vault, Keycloak and simple-cd
         run: make e2e-up
       - run: make e2e
@@ -81,5 +113,8 @@ jobs:
           k() { kubectl --context kind-simple-cd-e2e "$@" || true; }
           k get pods,jobs -A
           k -n simple-cd logs -l app.kubernetes.io/name=simple-cd --prefix --tail 300
-          k -n simple-cd logs -l app.kubernetes.io/name=simple-cd-executor --prefix --tail 300
+          k -n simple-cd-executors logs -l app.kubernetes.io/name=simple-cd-executor --prefix --tail 300
           k -n simple-cd logs deploy/fake-github --tail 100
+          k -n simple-cd-agent-e2e-agent logs deploy/simple-cd-agent --tail 200
+          k -n simple-cd-agent-e2e-previews logs deploy/simple-cd-agent --tail 200
+          docker logs --tail 200 simple-cd-e2e-compose-agent || true

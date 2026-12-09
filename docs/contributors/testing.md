@@ -57,7 +57,7 @@ The script feeds valid and invalid inputs to `publish.sh` and compares the gener
 
 ```sh
 helm lint deploy/helm/simple-cd --set github.appID=1
-helm template ci deploy/helm/simple-cd --set github.appID=1 --set httpRoute.enabled=true --set 'httpRoute.parentRefs[0].name=public' --set registryAuth=true
+helm template ci deploy/helm/simple-cd --set github.appID=1 --set httpRoute.enabled=true --set 'httpRoute.parentRefs[0].name=public'
 ```
 
 ## End-to-end test
@@ -70,7 +70,7 @@ make e2e        # go test -tags e2e ./e2e/
 make e2e-down   # delete the cluster and the registry
 ```
 
-`make e2e-up` installs kind into `bin/` and needs Docker, `kubectl`, `helm` and `openssl`.
+`make e2e-up` installs kind into `bin/` and needs Docker, `kubectl`, `helm`, `terraform` and `openssl`.
 It is safe to run again after a code change: it rebuilds the images under a new tag and upgrades the release.
 
 What runs where:
@@ -80,12 +80,16 @@ What runs where:
 | simple-cd, 2 replicas, installed with `deploy/helm/simple-cd` and `e2e/values.yaml` | namespace `simple-cd` | `http://127.0.0.1:18080` |
 | Keycloak with `dev/keycloak-realm.json` | namespace `simple-cd` | `http://127.0.0.1:18081`, issuer `http://keycloak:18081/realms/simple-cd` |
 | fake GitHub API (`e2e/fakegithub`) | namespace `simple-cd` | `http://127.0.0.1:18082` |
-| Vault in dev mode with Kubernetes auth, Postgres | namespace `simple-cd` | |
+| Vault in dev mode, Postgres | namespace `simple-cd` | Vault at `http://127.0.0.1:18083`, token `root` |
+| executor Jobs of the push target `e2e-test` | namespace `simple-cd-executors` | |
+| target agents of `e2e-agent` and `e2e-previews`, installed by `e2e/terraform` with the modules from `deploy/terraform` | namespaces `simple-cd-agent-e2e-agent`, `simple-cd-agent-e2e-previews` | |
+| Compose target agent of `e2e-compose` (Docker container `simple-cd-e2e-compose-agent`) with its own Docker daemon (`simple-cd-e2e-compose`, Docker-in-Docker) | Docker network `kind`; reaches simple-cd and Vault through the NodePorts of the kind node | `docker exec simple-cd-e2e-compose docker ps` |
 | OCI registry (Docker container `kind-registry`) | Docker network `kind`, `kind-registry:5000` | `127.0.0.1:5001` |
 | deployed test app (`e2e/testchart/demo`) | namespace `e2e-app` and preview namespaces `pr-demo-<n>` | |
 
 The kind cluster is both the delivery cluster and the target cluster.
-Its kubeconfig for the target, with the token of a dedicated service account, sits in Vault at `secret/cd/clusters/kind`, as it would for a separate cluster.
+`e2e/up.sh` applies `e2e/terraform/main.tf`: the `vault` module with the cluster's `sa.pub` as signing key, a `target` module per target agent, an AppRole secret-id for the Compose target agent, the push target's kubeconfig at `secret/simple-cd/targets/e2e-test` and the server's own secrets at `secret/simple-cd/server`.
+It passes the cluster CA to the `vault` module, so Vault reviews logins as a Vault outside the cluster would, and the chart's `vault.tokenReview` binding is what lets the server and the executor Jobs in.
 The registry has no TLS, so the server and the executor get `SIMPLECD_REGISTRY_PLAIN_HTTP=kind-registry:5000`.
 
 The test (`e2e/e2e_test.go`) covers:
@@ -94,8 +98,11 @@ The test (`e2e/e2e_test.go`) covers:
 - the registry check against a real registry: an artifact with a missing image digest is not deployable.
 - the Keycloak login form and the session cookie.
 - live updates: four `/api/events` streams, spread over both replicas, each receive the change event of a new build.
-- a manual deploy through an executor Job: Vault Kubernetes auth, the cluster credentials and values from Vault, `helm upgrade --install` of a chart from the registry, the live log stream; the test checks the values that reached the release.
-- a preview: auto-deploy from a pull request build into a labelled namespace, teardown on `pull_request` closed.
+- a manual deploy through an executor Job: Vault Kubernetes auth with the per-target service account, the cluster credentials and values from Vault, `helm upgrade --install` of a chart from the registry, the live log stream; the test checks the values that reached the release.
+- the server's start with its secrets from Vault, through Kubernetes auth with the logging-in token as reviewer.
+- a deploy through the Helm target agent: Vault JWT login, the identity token, the job over `/agent/v1`, the install state.
+- a deploy through the Compose target agent: Vault AppRole login, `docker compose` against the agent's Docker daemon, the reported container.
+- a preview through the preview target agent: auto-deploy from a pull request build into a labelled namespace, teardown on `pull_request` closed.
 - the deployment statuses simple-cd reports to GitHub.
 
 Keycloak's issuer must be the same URL for simple-cd and for the test, so the test dials `keycloak:18081` through `127.0.0.1:18081`.

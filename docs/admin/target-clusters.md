@@ -7,13 +7,17 @@ nav_order: 5
 # Target cluster preparation
 {: .no_toc }
 
-Helm targets deploy to a Kubernetes cluster with a kubeconfig that the executor reads from Vault.
-Give simple-cd as few rights as possible: one service account per cluster, or per namespace.
+A Helm target deploys to a Kubernetes cluster in one of two ways:
+
+- **With a target agent** (`agent: true`, recommended): the agent runs in the cluster and uses its own service account. There is no kubeconfig and no inbound access to the cluster. See [Target agents](target-agents.md#helm-target-agent); the [`target` module](terraform.md#module-target) creates the namespaces, RBAC and the agent.
+- **Push** (`push: true`): an executor Job next to the server reads a kubeconfig from Vault and reaches the cluster API. This page describes that setup.
+
+Give simple-cd as few rights as possible: one service account per namespace.
 
 1. TOC
 {:toc}
 
-## Normal Helm targets
+## Normal Helm push targets
 
 The executor runs `helm upgrade --install --wait` into the target's `namespace`.
 It does not create the namespace; your platform team does.
@@ -55,6 +59,9 @@ type: kubernetes.io/service-account-token
 Charts that create cluster-scoped objects (CRDs, ClusterRoles, other namespaces) fail with this setup; install those parts separately.
 
 ## Preview clusters
+
+A preview target agent needs no cluster-wide rights, see [Target agents](target-agents.md#previews).
+The rest of this section is about push preview targets.
 
 A preview target creates one namespace per pull request, named `pr-<repo>-<pr>` (shortened with a hash to stay within 63 characters).
 The executor:
@@ -135,12 +142,12 @@ simple-cd manages none of this.
 
 ## Build the kubeconfig
 
-Build a kubeconfig from the token Secret and store it in Vault:
+Build a kubeconfig from the token Secret and store it as the key `kubeconfig` of the target's Vault secret:
 
 ```sh
 #!/bin/sh
 # Usage: make-kubeconfig.sh <namespace> <token-secret> <api-server-url> <vault-path>
-# Example: make-kubeconfig.sh app simple-cd-token https://api.test.example.org:6443 secret/cd/clusters/test
+# Example: make-kubeconfig.sh app simple-cd-token https://api.test.example.org:6443 secret/simple-cd/targets/app-test
 set -eu
 NS=$1 SECRET=$2 SERVER=$3 VAULT_PATH=$4
 TOKEN=$(kubectl -n "$NS" get secret "$SECRET" -o jsonpath='{.data.token}' | base64 -d)
@@ -167,8 +174,10 @@ contexts:
       namespace: $NS
 current-context: simple-cd
 EOF
-vault kv put "$VAULT_PATH" kubeconfig=@"$FILE"
+vault kv patch "$VAULT_PATH" kubeconfig=@"$FILE" 2>/dev/null || vault kv put "$VAULT_PATH" kubeconfig=@"$FILE"
 ```
+
+`vault kv patch` keeps the other keys of the secret; `vault kv put` replaces them all.
 
 The API server URL must be reachable from the executor pods.
 The executor image contains only `helm` and `kubectl`, so exec-based credential plugins (for example cloud provider login helpers) do not work; use a token.
@@ -178,3 +187,4 @@ Rotate the token by deleting the token Secret, creating it again and running the
 
 simple-cd checks that images exist, but the target cluster pulls them.
 For private registries, configure image pull secrets in the namespace or in your chart, for example through the target's Helm values.
+`admin` covers namespaced objects only, with or without a target agent.

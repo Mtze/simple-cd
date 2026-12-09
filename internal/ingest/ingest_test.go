@@ -63,9 +63,9 @@ func (f fakeRegistry) Exists(_ context.Context, repo, ref string) (bool, error) 
 
 func setup(t *testing.T, gh *fakeGH, missing fakeRegistry) *Ingester {
 	cfg, err := config.Parse([]byte(`
-defaults: {registries: [ghcr.io/org/]}
+defaults: {registries: [ghcr.io/org/], push: true}
 targets:
-  - {id: app-previews, project: Org/App, type: helm, preview: true, cluster: "vault:c", autoDeploy: {from: [pr]}}
+  - {id: app-previews, project: Org/App, type: helm, preview: true, push: true, autoDeploy: {from: [pr]}}
 `))
 	if err != nil {
 		t.Fatal(err)

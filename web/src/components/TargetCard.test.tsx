@@ -74,3 +74,29 @@ describe('TargetCard url', () => {
     expect(screen.queryByRole('link', { name: 'Open app-test' })).toBeNull();
   });
 });
+
+describe('TargetCard agent', () => {
+  const agent = { online: true, ready: true, lastSeen: new Date().toISOString(), checks: [{ name: 'vault', ok: true }] };
+
+  it('shows a ready agent without warnings', () => {
+    renderCard({ agent });
+    expect(screen.getByText('agent ready')).toBeTruthy();
+    expect(screen.queryByText(/offline|failed|Drift/)).toBeNull();
+  });
+
+  it('warns about an offline agent', () => {
+    renderCard({ agent: { ...agent, online: false, ready: false } });
+    expect(screen.getByText('agent offline')).toBeTruthy();
+    expect(screen.getByText(/The target agent is offline/)).toBeTruthy();
+  });
+
+  it('names failed checks and drift', () => {
+    renderCard({
+      agent: { ...agent, ready: false, checks: [{ name: 'helm', ok: false, detail: 'helm not found' }] },
+      state: [{ slot: '', reportedAt: new Date().toISOString(), drift: ['Deployment app runs nginx:2, not nginx:1'] }],
+    });
+    expect(screen.getByText('agent not ready')).toBeTruthy();
+    expect(screen.getByText(/Agent check helm failed/).textContent).toContain('helm not found');
+    expect(screen.getByText(/Drift: Deployment app runs nginx:2/)).toBeTruthy();
+  });
+});

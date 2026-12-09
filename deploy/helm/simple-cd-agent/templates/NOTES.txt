@@ -1,0 +1,7 @@
+Target agent for {{ include "simple-cd-agent.targetID" . }} installed in {{ .Release.Namespace }}.
+{{- if .Values.previews }}
+It creates preview namespaces pr-*; the admission policy simple-cd-preview-agent-{{ .Release.Namespace }} keeps it inside them.
+{{- else }}
+It deploys into {{ .Values.targetNamespace }}.
+{{- end }}
+Admin > Agents in simple-cd shows whether it is connected and its checks pass.

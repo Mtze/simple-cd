@@ -51,7 +51,8 @@ def object_model():
     maint, mb = uml_class(d, 740, 40, 250, "Maintenance", ["reason: String", "since: DateTime"], ["end()"])
     target, tb = uml_class(d, 440, 250, 550, "Target",
                            ["name: String", "kind: TargetKind", "lockable: Boolean", "lockDuration: Duration",
-                            "jobTimeout: Duration", "requiredRole: String [0..1]"],
+                            "jobTimeout: Duration", "requiredRole: String [0..1]",
+                            "agent: Boolean (false: push target)"],
                            ["status(): TargetStatus"])
     deploy, db = uml_class(d, 440, 520, 260, "Deployment",
                            ["kind: DeploymentKind", "status: DeploymentStatus", "startedBy: String",
@@ -98,7 +99,7 @@ def components_server():
     session = component(d, 340, 380, 220, 70, "Session Manager", "logins, sessions, roles")
     api = component(d, 640, 380, 220, 70, "Delivery API", "views, deploy requests, live logs")
     intake = component(d, 940, 380, 220, 70, "Artifact Intake", "webhooks, provenance, snapshots")
-    launcher = component(d, 340, 570, 220, 70, "Job Launcher", "executor jobs, job logs")
+    launcher = component(d, 340, 570, 220, 70, "Job Launcher", "executor Jobs, target agent jobs")
     rules = component(d, 640, 570, 220, 70, "Delivery Rules", "readiness, locks, slots, auto-deploy")
     sched = component(d, 940, 570, 220, 70, "Deployment Scheduler", "starts and watches deployments")
     api_box, intake_box, sched_box = (640, 380, 220, 70), (940, 380, 220, 70), (940, 570, 220, 70)
@@ -181,7 +182,21 @@ def components_server():
     d.edge(kube, work, LINE, exit=(1, 0.5), entry=(0, 0.5))
     d.edge(launcher, work, SOCKET, exit=(0, 0.5), entry=(1, 0.5))
 
-    note(d, 20, 690, 250, 60, "Runs the simple-cd Executor as one Job per deployment (executor view).")
+    # Agent Job Service: target agents connect out to the server and take their jobs
+    asvc = ball(d, 360, 790, "")
+    d.text(226, 766, 110, 40, "Agent Job<br/>Service", align="right", size=13, bold=True)
+    d.edge(launcher, asvc, LINE, exit=(round(20 / 220, 4), 1), entry=(0.5, 0))
+    target_agent = subsystem(d, 290, 840, 200, 80, "simple-cd\nTarget Agent", size=14)
+    d.edge(target_agent, asvc, SOCKET, exit=(round(70 / 200, 4), 0), entry=(0.5, 1))
+
+    # Identity Token Service: the server checks target agents' tokens with Vault's public keys
+    vault = component(d, 1320, 800, 200, 80, "HashiCorp Vault", stereotype="subsystem", external=True)
+    isvc = ball(d, 1250, 840, "")
+    d.text(1190, 784, 120, 40, "Identity Token<br/>Service", align="center", size=13, bold=True)
+    d.edge(vault, isvc, LINE, exit=(0, 0.5), entry=(1, 0.5))
+    d.edge(server, isvc, SOCKET, exit=(round(860 / 880, 4), 1), entry=(0, 0.5), points=[(1160, 840)])
+
+    note(d, 20, 680, 250, 76, "Runs the simple-cd Executor as one Job per push deployment (executor view).")
     legend(d, 20, 40, 250, [("subsystem", "Own subsystem"), ("component", "Component"),
                             ("external", "External system"), ("interface", "Required / provided service"),
                             ("responsibility", "Responsibility"), ("note", "Note")])
@@ -189,12 +204,12 @@ def components_server():
 
 
 def components_executor():
-    """Logical view of the executor and the publishing action."""
+    """Logical view of the executor, the target agent that embeds it, and the publishing action."""
     d = Diagram("components-executor")
-    subsystem(d, 300, 260, 880, 400, "simple-cd\nExecutor")
-    loader = component(d, 640, 380, 220, 70, "Secret Loader", "Vault login, secret files")
+    executor = subsystem(d, 300, 260, 880, 400, "simple-cd\nExecutor")
+    loader = component(d, 640, 380, 220, 70, "Secret Loader", "Vault login, freeze switches")
     helm = component(d, 340, 560, 220, 70, "Helm Deployer", "releases, preview namespaces")
-    compose = component(d, 640, 560, 220, 70, "Compose Deployer", "compose file, image variables")
+    compose = component(d, 640, 560, 220, 70, "Compose Deployer", "Compose policy, local or SSH")
     ansible = component(d, 940, 560, 220, 70, "Ansible Deployer", "playbook checkout and run")
 
     secrets = ball(d, 750, 500, "")
@@ -219,6 +234,23 @@ def components_executor():
         d.edge(ext, b, LINE, exit=(0.5, 0), entry=(0.5, 1))
         d.edge(user, b, SOCKET, exit=(0.5, 1), entry=(0.5, 0))
 
+    # the target agent runs jobs of one target with the executor in its own process
+    subsystem(d, 980, 20, 340, 150, "simple-cd Target Agent", size=15)
+    runner = component(d, 1000, 85, 300, 70, "Job Runner", "claims, checks and runs jobs, reports state")
+    xsvc = ball(d, 1120, 215, "")
+    d.text(1136, 195, 100, 40, "Execution<br/>Service", size=13, bold=True)
+    d.edge(executor, xsvc, LINE, exit=(round(820 / 880, 4), 0), entry=(0.5, 1))
+    d.edge(runner, xsvc, SOCKET, exit=(0.4, 1), entry=(0.5, 0))
+    ident = ball(d, 920, 120, "")
+    d.text(862, 140, 116, 40, "Identity Token<br/>Service", align="center", size=13, bold=True)
+    d.edge(vault, ident, LINE, exit=(1, 0.8), entry=(0, 0.5))
+    d.edge(runner, ident, SOCKET, exit=(0, 0.5), entry=(1, 0.5))
+    server = subsystem(d, 1420, 50, 160, 110, "simple-cd\nServer", size=15)
+    jsvc = ball(d, 1370, 120, "")
+    d.text(1324, 140, 92, 40, "Agent Job<br/>Service", align="center", size=13, bold=True)
+    d.edge(server, jsvc, LINE, exit=(0, round(70 / 110, 4)), entry=(1, 0.5))
+    d.edge(runner, jsvc, SOCKET, exit=(1, 0.5), entry=(0, 0.5))
+
     registry = component(d, 20, 550, 190, 90, "OCI Registry", stereotype="subsystem", external=True)
     reg = ball(d, 255, 595, "")
     d.text(212, 538, 86, 40, "Registry<br/>Service", align="center", size=13, bold=True)
@@ -237,7 +269,8 @@ def components_executor():
     d.edge(github, upload, LINE, exit=(round(120 / 240, 4), 0), entry=(0.5, 1))
     d.edge(publish, upload, SOCKET, exit=(0.5, 1), entry=(0.5, 0))
 
-    note(d, 20, 290, 250, 76, "The Kubernetes Control Plane starts the executor as a Job for the Job Launcher (server view).")
+    note(d, 20, 290, 250, 116, "The Kubernetes Control Plane starts the executor as a Job for the Job Launcher (server view). "
+                              "A target agent runs it in its own process.")
     legend(d, 20, 40, 250, [("subsystem", "Own subsystem"), ("component", "Component"),
                             ("external", "External system"), ("interface", "Required / provided service"),
                             ("responsibility", "Responsibility"), ("note", "Note")])
@@ -249,16 +282,17 @@ def components_executor():
 def deployment():
     d = Diagram("deployment")
     cluster = node(d, 440, 300, 780, 600, "executionEnvironment", "Delivery Cluster", "Kubernetes 1.37")
-    group(d, 460, 390, 740, 270, "<b>namespace simple-cd</b> · Helm chart simple-cd")
+    group(d, 460, 390, 366, 270, "<b>simple-cd</b> · Helm chart simple-cd")
+    group(d, 834, 390, 366, 270, "<b>simple-cd-executors</b>")
     app = node(d, 480, 430, 330, 210, "pod", "simple-cd",
                "Go 1.27 · distroless · :8080<br/>replicas: 2 · Service · HTTPRoute :443")
     subsystem(d, 500, 540, 290, 75, "simple-cd Server", size=15)
     job = node(d, 850, 430, 330, 210, "pod", "simple-cd-executor Job",
-               "Go 1.27 · helm 4.3 · kubectl 1.37 · ssh<br/>one Job per deployment")
+               "Go 1.27 · helm 4.3 · kubectl 1.37 · ssh<br/>one Job per push deployment")
     subsystem(d, 870, 540, 290, 75, "simple-cd Executor", size=15)
-    apiserver = node(d, 480, 720, 240, 160, "executionEnvironment", "API Server", "Kubernetes 1.37 · :6443",
+    apiserver = node(d, 480, 720, 220, 160, "executionEnvironment", "API Server", "Kubernetes 1.37 · :6443",
                      fill=EXTERNAL_FILL)
-    component(d, 495, 800, 210, 65, "Kubernetes Control Plane", stereotype="subsystem", external=True)
+    component(d, 490, 800, 200, 65, "Kubernetes Control Plane", stereotype="subsystem", external=True)
 
     browser = node(d, 40, 330, 300, 160, "executionEnvironment", "Web Browser", "React 19 · TypeScript")
     subsystem(d, 60, 410, 260, 60, "simple-cd Console", size=14)
@@ -276,8 +310,8 @@ def deployment():
     component(d, 715, 120, 330, 70, "GitHub", stereotype="subsystem", external=True)
     vault = node(d, 1110, 40, 260, 170, "device", "Vault", "HashiCorp Vault · :8200", fill=EXTERNAL_FILL)
     component(d, 1125, 120, 230, 70, "HashiCorp Vault", stereotype="subsystem", external=True)
-    registry = node(d, 740, 960, 300, 150, "device", "Registry", "GHCR · OCI Distribution API", fill=EXTERNAL_FILL)
-    component(d, 755, 1040, 270, 55, "OCI Registry", stereotype="subsystem", external=True)
+    registry = node(d, 780, 960, 300, 150, "device", "Registry", "GHCR · OCI Distribution API", fill=EXTERNAL_FILL)
+    component(d, 795, 1040, 270, 55, "OCI Registry", stereotype="subsystem", external=True)
 
     targets = []
     for y, name, tech, sub in [(330, "Target Cluster", "Kubernetes · :6443", "Target Cluster"),
@@ -302,21 +336,22 @@ def deployment():
     d.text(342, 566, 98, 44, "<b>Authentication<br/>Service</b> · HTTPS", align="center", size=11)
     d.edge(app, postgres, LINE, exit=(0, frac(app_box, 630)), entry=(1, 0.5), points=[(400, 630), (400, 875)])
     d.text(190, 740, 206, 50, "<b>Persistence Service</b><br/>TCP :5432", align="right", size=11)
-    d.edge(app, apiserver, LINE, exit=(round(60 / 330, 4), 1), entry=(0.25, 0))
-    d.text(548, 666, 170, 44, "<b>Workload Service</b><br/>HTTPS :6443", size=11)
+    d.edge(app, apiserver, LINE, exit=(round(60 / 330, 4), 1), entry=(round(60 / 220, 4), 0))
+    d.text(548, 666, 140, 44, "<b>Workload Service</b><br/>HTTPS :6443", size=11)
     # GitHub, registry, Vault
     d.edge(app, github, LINE, exit=(round(300 / 330, 4), 0), entry=(round(80 / 360, 4), 1))
     d.text(536, 214, 236, 80, "<b>Webhook, Repository Content,<br/>Deployment Status Service</b><br/>HTTPS :443",
            align="right", size=11)
-    d.edge(job, github, LINE, exit=(round(50 / 330, 4), 0), entry=(round(200 / 360, 4), 1))
-    d.text(906, 222, 196, 60, "<b>Repository Content<br/>Service</b><br/>SSH :22 (git)", size=11)
+    # right of the executors namespace title
+    d.edge(job, github, LINE, exit=(round(190 / 330, 4), 0), entry=(round(340 / 360, 4), 1))
+    d.text(850, 222, 184, 60, "<b>Repository Content<br/>Service</b><br/>SSH :22 (git)", align="right", size=11)
     d.edge(job, vault, LINE, exit=(round(300 / 330, 4), 0), entry=(round(40 / 260, 4), 1))
     d.text(1156, 236, 150, 44, "<b>Secret Service</b><br/>HTTPS :8200", size=11)
     d.edge(runner, github, LINE, exit=(1, round(90 / 170, 4)), entry=(0, round(90 / 170, 4)))
     d.text(542, 86, 156, 44, "<b>Artifact Upload<br/>Service</b> · HTTPS", align="center", size=11)
-    d.edge(app, registry, LINE, exit=(round(280 / 330, 4), 1), entry=(round(20 / 300, 4), 0))
-    d.edge(job, registry, LINE, exit=(round(50 / 330, 4), 1), entry=(round(160 / 300, 4), 0))
-    d.text(764, 906, 132, 50, "<b>Registry Service</b><br/>HTTPS (OCI)", align="center", size=11)
+    d.edge(app, registry, LINE, exit=(round(320 / 330, 4), 1), entry=(round(20 / 300, 4), 0))
+    d.edge(job, registry, LINE, exit=(round(50 / 330, 4), 1), entry=(round(120 / 300, 4), 0))
+    d.text(804, 904, 92, 52, "<b>Registry<br/>Service</b><br/>HTTPS (OCI)", align="center", size=11)
     # targets
     d.edge(job, targets[0], LINE, exit=(1, frac(job_box, 460)), entry=(0, 0.5), points=[(1270, 460), (1270, 400)])
     d.text(1222, 344, 116, 50, "<b>Release Service</b><br/>HTTPS :6443", align="center", size=11)
@@ -325,8 +360,27 @@ def deployment():
     d.edge(job, targets[2], LINE, exit=(1, frac(job_box, 620)), entry=(0, 0.5), points=[(1270, 620), (1270, 760)])
     d.text(1222, 768, 116, 46, "<b>Managed Host<br/>Service</b> · SSH", align="center", size=11)
 
-    legend(d, 1340, 880, 280, [("subsystem", "Own subsystem"), ("external", "External system"),
-                               ("namespace", "Kubernetes namespace"), ("technology", "Technology, version, port")])
+    # a target with a target agent: no inbound access, the agent connects out
+    agent_node = node(d, 1160, 960, 460, 190, "executionEnvironment", "Target Cluster or Compose VM",
+                 "pod simple-cd-agent in namespace simple-cd-agent-&lt;id&gt;<br/>"
+                 "or container simple-cd-agent-&lt;id&gt; with the Docker socket")
+    subsystem(d, 1180, 1065, 200, 65, "simple-cd Target Agent", size=14)
+    component(d, 1390, 1060, 210, 70, "Target Cluster or\u00a0Compose\u00a0Host", stereotype="subsystem", external=True)
+    d.edge(agent_node, registry, LINE, exit=(0, round(75 / 190, 4)), entry=(1, round(75 / 150, 4)))
+    d.text(1082, 990, 76, 40, "<b>Registry<br/>Service</b> · OCI", align="center", size=11)
+    d.edge(agent_node, app, LINE, exit=(round(40 / 460, 4), 1), entry=(round(280 / 330, 4), 1),
+           points=[(1200, 1180), (760, 1180)])
+    d.text(800, 1150, 360, 26, "<b>Agent Job Service</b> · HTTPS :443 · SSE and POST", size=11)
+    d.edge(agent_node, vault, LINE, exit=(1, round(40 / 190, 4)), entry=(1, round(110 / 170, 4)),
+           points=[(1660, 1000), (1660, 150)])
+    d.text(1380, 116, 270, 30, "<b>Secret, Identity Token Service</b> · HTTPS :8200", size=11)
+    # the server reads its own secret at start, Vault's public keys and health, and joins the target agent's path
+    d.edge(app, vault, LINE, exit=(round(260 / 330, 4), 1), entry=(1, round(110 / 170, 4)),
+           points=[(740, 1200), (1660, 1200), (1660, 150)])
+    d.text(800, 1204, 500, 26, "<b>Secret, Identity Token Service</b> · HTTPS :8200 (own secrets, keys, health)", size=11)
+
+    legend(d, 40, 1000, 280, [("subsystem", "Own subsystem"), ("external", "External system"),
+                              ("namespace", "Kubernetes namespace"), ("technology", "Technology, version, port")])
     d.save()
 
 

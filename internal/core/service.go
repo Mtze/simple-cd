@@ -24,7 +24,32 @@ var (
 	ErrMaintenance = errors.New("target is in maintenance")
 	ErrSlotBusy    = store.ErrSlotBusy
 	ErrNeedReason  = errors.New("a reason is required")
+	// ErrAgentOffline: no run of the target's agent was seen recently.
+	ErrAgentOffline = errors.New("target agent offline")
 )
+
+// AgentOfflineError says since when the target agent is offline. A deploy
+// to it would hold the slot and the lock until the pickup timeout.
+type AgentOfflineError struct {
+	LastSeen  *time.Time
+	VaultDown string // why Vault is the likely reason, "" when it answers
+}
+
+func (e *AgentOfflineError) Error() string {
+	msg := "target agent never connected"
+	if e.LastSeen != nil {
+		msg = "target agent offline since " + e.LastSeen.UTC().Format(time.RFC3339)
+	}
+	if e.VaultDown != "" {
+		msg += "; likely reason: " + e.VaultDown
+	}
+	return msg
+}
+
+func (e *AgentOfflineError) Unwrap() error { return ErrAgentOffline }
+
+// agentOnlineWindow is agentapi.OnlineWindow.
+const agentOnlineWindow = 30 * time.Second
 
 // NotDeployableError lists why an artifact cannot be deployed.
 type NotDeployableError struct{ Reasons []string }
@@ -93,6 +118,31 @@ type Service struct {
 	Registry RegistryChecker
 	Notifier Notifier
 	Now      func() time.Time
+	// VaultDown reports why Vault does not answer, "" while it does.
+	VaultDown func() string
+}
+
+// checkAgent returns an AgentOfflineError for an agent target whose agent
+// was not seen within the online window. Push targets always pass.
+func (s *Service) checkAgent(ctx context.Context, t config.Target) error {
+	if !t.Agent {
+		return nil
+	}
+	last, now, ok, err := s.Store.AgentLastSeen(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	if ok && now.Sub(last) < agentOnlineWindow {
+		return nil
+	}
+	e := &AgentOfflineError{}
+	if ok {
+		e.LastSeen = &last
+	}
+	if s.VaultDown != nil {
+		e.VaultDown = s.VaultDown()
+	}
+	return e
 }
 
 func (s *Service) now() time.Time {
@@ -249,6 +299,9 @@ func (s *Service) Deploy(ctx context.Context, u User, req DeployRequest) (*store
 	if !perms.Deploy {
 		return nil, ErrForbidden
 	}
+	if err := s.checkAgent(ctx, t); err != nil {
+		return nil, err
+	}
 	a, err := s.artifact(ctx, req.ArtifactID)
 	if err != nil {
 		return nil, err
@@ -375,6 +428,10 @@ func (s *Service) autoDeployOne(ctx context.Context, a *store.Artifact, targetID
 	if err != nil {
 		return err.Error()
 	}
+	offline := s.checkAgent(ctx, t)
+	if offline != nil && !errors.Is(offline, ErrAgentOffline) {
+		return offline.Error()
+	}
 	reason := ""
 	err = s.Store.WithTx(ctx, func(tx *store.Store) error {
 		st, err := tx.LockTargetState(ctx, t.ID)
@@ -388,6 +445,10 @@ func (s *Service) autoDeployOne(ctx context.Context, a *store.Artifact, targetID
 		if t.Lockable && st.Locked(s.now()) {
 			reason = "target is locked by " + st.LockHolder
 			return nil
+		}
+		if offline != nil {
+			// Waits like on a busy slot; ProcessQueue retries until the agent is back.
+			return tx.Enqueue(ctx, store.QueueEntry{TargetID: t.ID, Slot: Slot(t, a), ArtifactID: a.ID, ActorDetail: a.TriggeringActor})
 		}
 		d, err := tx.InsertDeployment(ctx, &store.Deployment{
 			ArtifactID: &a.ID, TargetID: t.ID, Slot: Slot(t, a), Actor: AutoDeployActor,
@@ -524,6 +585,9 @@ func (s *Service) TeardownPreview(ctx context.Context, u *User, p *store.Preview
 		}
 		return s.Store.Audit(ctx, actor, "preview.forget", p.TargetID, map[string]any{"pr": p.PR, "namespace": p.Namespace})
 	}
+	if err := s.checkAgent(ctx, t); err != nil {
+		return err
+	}
 	return s.Store.WithTx(ctx, func(tx *store.Store) error {
 		d, err := tx.InsertDeployment(ctx, &store.Deployment{
 			Kind: store.KindTeardown, TargetID: t.ID, Slot: strconv.Itoa(p.PR), Actor: actor,
@@ -553,7 +617,7 @@ func (s *Service) PRClosed(ctx context.Context, repo string, pr int) error {
 	var errs []error
 	for _, p := range previews {
 		err := s.TeardownPreview(ctx, nil, p)
-		if errors.Is(err, store.ErrSlotBusy) {
+		if errors.Is(err, store.ErrSlotBusy) || errors.Is(err, ErrAgentOffline) {
 			// A deploy is still running in the slot: expire it so the worker retries.
 			err = s.Store.ExpirePreview(ctx, p.ID, s.now())
 		}
@@ -572,7 +636,7 @@ func (s *Service) RetryPreviewTeardowns(ctx context.Context) error {
 		return err
 	}
 	for _, p := range expired {
-		if err := s.TeardownPreview(ctx, nil, p); err != nil && !errors.Is(err, store.ErrSlotBusy) {
+		if err := s.TeardownPreview(ctx, nil, p); err != nil && !errors.Is(err, store.ErrSlotBusy) && !errors.Is(err, ErrAgentOffline) {
 			slog.Error("preview teardown", "preview", p.ID, "err", err)
 		}
 	}

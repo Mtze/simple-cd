@@ -47,9 +47,19 @@ const repoConfig = `helm:
   targets:
     e2e-test:
       values: deploy/values-test.yaml
+    e2e-agent:
+      values: deploy/values-test.yaml
     e2e-previews:
       set:
         message: "pr-{cd.pr}"
+compose:
+  path: deploy/compose.yaml
+`
+
+const composeFile = `services:
+  app:
+    image: ${APP_IMAGE}
+    restart: unless-stopped
 `
 
 // The issuer must look the same to simple-cd in the cluster and to this test,
@@ -118,7 +128,7 @@ func TestDelivery(t *testing.T) {
 		if status != "succeeded" {
 			t.Fatalf("deployment %d %s:\n%s", d.ID, status, log)
 		}
-		for _, want := range []string{"Logging in to Vault", "Reading cluster credentials", "helm upgrade --install demo " + chart} {
+		for _, want := range []string{"Checking the freeze switches in Vault", "Reading cluster credentials", "helm upgrade --install demo " + chart} {
 			if !strings.Contains(log, want) {
 				t.Errorf("log lacks %q:\n%s", want, log)
 			}
@@ -131,6 +141,89 @@ func TestDelivery(t *testing.T) {
 			}
 		}
 		waitStatus(t, "e2e-test", sha(1), "success")
+	})
+
+	t.Run("deploy through the target agent", func(t *testing.T) {
+		if mainArtifact == 0 {
+			t.Skip("no artifact")
+		}
+		var detail struct {
+			Target struct {
+				Agent struct{ Ready bool }
+				State []struct {
+					Release *struct{ Revision int }
+					Drift   []string
+				}
+			}
+		}
+		eventually(t, 2*time.Minute, "agent of e2e-agent ready", func() bool {
+			api(t, c, "GET", "/api/targets/e2e-agent", nil, &detail, 200)
+			return detail.Target.Agent.Ready
+		})
+		var d struct{ ID int64 }
+		api(t, c, "POST", "/api/targets/e2e-agent/deployments", map[string]any{"artifactId": mainArtifact, "confirm": true}, &d, 201)
+		status, log := followLog(t, c, d.ID)
+		if status != "succeeded" {
+			t.Fatalf("deployment %d %s:\n%s", d.ID, status, log)
+		}
+		if strings.Contains(log, "Reading cluster credentials") || !strings.Contains(log, "helm upgrade --install demo "+chart) {
+			t.Errorf("agent log:\n%s", log)
+		}
+		cm := configMap(t, "e2e-agent-app")
+		if cm["greeting"] != "hello from the agent" || cm["image"] != image {
+			t.Errorf("configmap %v", cm)
+		}
+		waitStatus(t, "e2e-agent", sha(1), "success")
+
+		// The agent reports the release it installed; nothing drifted.
+		eventually(t, 2*time.Minute, "agent reports the release", func() bool {
+			api(t, c, "GET", "/api/targets/e2e-agent", nil, &detail, 200)
+			st := detail.Target.State
+			return len(st) == 1 && st[0].Release != nil && st[0].Release.Revision >= 1
+		})
+		if d := detail.Target.State[0].Drift; len(d) != 0 {
+			t.Errorf("drift after a clean deployment: %v", d)
+		}
+	})
+
+	t.Run("deploy through the Compose target agent", func(t *testing.T) {
+		if mainArtifact == 0 {
+			t.Skip("no artifact")
+		}
+		var detail struct {
+			Target struct {
+				Agent struct{ Ready bool }
+				State []struct {
+					Workloads []struct{ Name, Image, State string }
+					Drift     []string
+				}
+			}
+		}
+		eventually(t, 2*time.Minute, "agent of e2e-compose ready", func() bool {
+			api(t, c, "GET", "/api/targets/e2e-compose", nil, &detail, 200)
+			return detail.Target.Agent.Ready
+		})
+		var d struct{ ID int64 }
+		api(t, c, "POST", "/api/targets/e2e-compose/deployments", map[string]any{"artifactId": mainArtifact, "confirm": true}, &d, 201)
+		status, log := followLog(t, c, d.ID)
+		if status != "succeeded" {
+			t.Fatalf("deployment %d %s:\n%s", d.ID, status, log)
+		}
+		// up.sh runs the agent against its own Docker daemon in this container.
+		out, err := exec.Command("docker", "exec", "simple-cd-e2e-compose", "docker", "ps",
+			"--filter", "label=com.docker.compose.service=app", "--format", "{{.Image}} {{.Status}}").CombinedOutput()
+		// docker ps drops the digest; the drift check below compares it.
+		if err != nil || !strings.HasPrefix(string(out), "kind-registry:5000/e2e/demo ") || !strings.Contains(string(out), "Up") {
+			t.Errorf("app container: %v %s", err, out)
+		}
+		eventually(t, 2*time.Minute, "agent reports the workload", func() bool {
+			api(t, c, "GET", "/api/targets/e2e-compose", nil, &detail, 200)
+			st := detail.Target.State
+			return len(st) == 1 && len(st[0].Workloads) > 0
+		})
+		if d := detail.Target.State[0].Drift; len(d) != 0 {
+			t.Errorf("drift after a clean deployment: %v %+v", d, detail.Target.State[0].Workloads)
+		}
 	})
 
 	t.Run("deploy through MCP", func(t *testing.T) {
@@ -181,6 +274,23 @@ func TestDelivery(t *testing.T) {
 		}
 		if m := configMap(t, previewNS)["message"]; m != fmt.Sprintf("pr-%d", pr) {
 			t.Errorf("preview message %q", m)
+		}
+
+		// A preview chart runs as the preview agent. It must not read a foreign
+		// Secret (a chart's lookup), bind itself to admin in its own namespace or
+		// create a namespace outside pr-*.
+		as := "--as=system:serviceaccount:simple-cd-agent-e2e-previews:simple-cd-agent"
+		if out, _ := kubectl("auth", "can-i", "get", "secrets", "-n", "simple-cd", as); strings.TrimSpace(out) != "no" {
+			t.Errorf("preview agent may read secrets in simple-cd: %s", out)
+		}
+		for _, args := range [][]string{
+			{"create", "rolebinding", "escape", "--clusterrole=admin", "--serviceaccount=simple-cd-agent-e2e-previews:simple-cd-agent", "-n", "simple-cd-agent-e2e-previews"},
+			{"create", "namespace", "e2e-escape"},
+		} {
+			out, err := kubectl(append(args, as, "--dry-run=server")...)
+			if err == nil || !strings.Contains(out, "ValidatingAdmissionPolicy") {
+				t.Errorf("preview agent %v: err %v, %s", args, err, out)
+			}
 		}
 
 		webhook(t, "pull_request", map[string]any{"action": "closed", "number": pr,
@@ -417,7 +527,7 @@ func publish(t *testing.T, r run) {
 	}
 	post(t, fakeGitHub+"/_e2e/runs", map[string]any{
 		"repo": repo, "id": r.ID, "sha": r.SHA, "deployJson": string(manifest), "pulls": pulls,
-		"files": map[string]string{".cd.yaml": repoConfig, "deploy/values-test.yaml": "message: from the repository\n"},
+		"files": map[string]string{".cd.yaml": repoConfig, "deploy/values-test.yaml": "message: from the repository\n", "deploy/compose.yaml": composeFile},
 	})
 	var prs []map[string]int
 	for _, n := range pulls {

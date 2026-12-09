@@ -38,16 +38,12 @@ spec:
   selector: {app: postgres}
   ports: [{port: 5432}]
 ---
-# Vault in dev mode. Its service account reviews the executor's tokens.
+# Vault in dev mode. Its service account has no TokenReview rights: Vault
+# reviews each login with the logging-in token, as a Vault outside the
+# cluster does, so the chart's vault.tokenReview binding is what lets it in.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: vault, namespace: simple-cd}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata: {name: e2e-vault-token-review}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: system:auth-delegator}
-subjects: [{kind: ServiceAccount, name: vault, namespace: simple-cd}]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -78,8 +74,9 @@ apiVersion: v1
 kind: Service
 metadata: {name: vault, namespace: simple-cd}
 spec:
+  type: NodePort # Terraform in up.sh reaches it on 127.0.0.1:18083
   selector: {app: vault}
-  ports: [{port: 8200}]
+  ports: [{port: 8200, nodePort: 30083}]
 ---
 # Keycloak with the development realm. It listens on 18081 inside and outside
 # the cluster, so the issuer URL http://keycloak:18081/realms/simple-cd is the
@@ -153,8 +150,8 @@ spec:
   selector: {app.kubernetes.io/name: simple-cd, app.kubernetes.io/instance: simple-cd}
   ports: [{port: 8080, targetPort: http, nodePort: 30080}]
 ---
-# The identity simple-cd deploys with. Its kubeconfig goes into Vault, as it
-# would for a separate target cluster.
+# The identity the push target e2e-test deploys with. Its kubeconfig goes into
+# Vault, as it would for a separate target cluster.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: e2e-deployer, namespace: default}

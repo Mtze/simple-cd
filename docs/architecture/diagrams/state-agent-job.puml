@@ -1,0 +1,20 @@
+@startuml state-agent-job
+!include style.iuml
+title Agent job (agent_jobs row)
+
+[*] --> unclaimed : worker hands a deployment\nof an agent target to runner.Agent
+unclaimed --> claimed : a stream of the target claims it\n(free slot of the run)
+claimed --> claimed : no ack within 15 s:\nclaimed again with a new claim id
+claimed --> acked : ack with the claim id\nwithin 15 s
+unclaimed --> done : not acked within 5 min\nor target removed
+claimed --> done : not acked within 5 min\nor target removed
+acked --> done : finish from the target agent
+acked --> done : run not seen for 5 min (lost),\nsame host reconnected (restarted),\ntarget removed, deployment cancelled
+done --> [*]
+
+note right of done
+  A finish after done gets 410 Gone
+  and only adds a log line
+  (agent.late_finish).
+end note
+@enduml

@@ -93,9 +93,12 @@ The executor accepts a token instead of Kubernetes auth, so a Vault dev server i
 ```sh
 vault server -dev -dev-root-token-id=dev &
 export VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN=dev
-vault kv put secret/cd/clusters/test kubeconfig=@$HOME/.kube/config
+vault kv put secret/simple-cd/targets/demo-test kubeconfig=@$HOME/.kube/config
 make run
 ```
+
+Targets with `agent: true` need a running target agent; without one the UI shows it offline and deploys answer `409 agent_offline`.
+To try the process runner, switch a target to `push: true` (and allow push in its project).
 
 The server passes `VAULT_ADDR` and `VAULT_TOKEN` from its environment to the executor.
 Without Vault, deployments fail at `==> Logging in to Vault`, which is still enough to try the UI flow.

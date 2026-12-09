@@ -1,0 +1,93 @@
+{{- $_ := include "simple-cd-agent.targetID" . }}
+{{- if and .Values.previews .Values.targetNamespace }}
+{{- fail "set either previews or targetNamespace, not both" }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: simple-cd-agent
+  labels: {{- include "simple-cd-agent.labels" . | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: simple-cd-agent
+  labels: {{- include "simple-cd-agent.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  # Never stop the old agent before the new one runs; the old one finishes its jobs on SIGTERM.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {{- include "simple-cd-agent.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "simple-cd-agent.selector" . | nindent 8 }}
+    spec:
+      serviceAccountName: simple-cd-agent
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: agent
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["agent"]
+          env:
+            - {name: SIMPLECD_AGENT_SERVER, value: {{ required "server is required" .Values.server | quote }}}
+            - {name: VAULT_ADDR, value: {{ required "vault.address is required" .Values.vault.address | quote }}}
+            - {name: SIMPLECD_AGENT_VAULT_AUTH, value: {{ required "vault.auth is required" .Values.vault.auth | quote }}}
+            - {name: SIMPLECD_AGENT_VAULT_TOKEN_FILE, value: /var/run/secrets/vault/token}
+            - {name: SIMPLECD_VAULT_KV_MOUNT, value: {{ .Values.vault.kvMount | quote }}}
+            - {name: SIMPLECD_VAULT_PREFIX, value: {{ .Values.vault.prefix | quote }}}
+            - {name: SIMPLECD_AGENT_REGISTRIES, value: {{ required "registries is required" (join "," .Values.registries) | quote }}}
+            - {name: SIMPLECD_AGENT_SLOTS, value: {{ .Values.slots | quote }}}
+            {{- if .Values.previews }}
+            - {name: SIMPLECD_AGENT_PREVIEWS, value: "true"}
+            - {name: SIMPLECD_AGENT_PREVIEW_POD_SECURITY, value: {{ .Values.previewPodSecurity | quote }}}
+            {{- else }}
+            - {name: SIMPLECD_AGENT_NAMESPACE, value: {{ required "targetNamespace is required unless previews is true" .Values.targetNamespace | quote }}}
+            {{- end }}
+            {{- if .Values.ca.configMap }}
+            - {name: SIMPLECD_AGENT_CA_FILE, value: "/etc/simple-cd/ca/{{ .Values.ca.key }}"}
+            {{- end }}
+            - {name: HOME, value: /tmp}
+            - {name: SIMPLECD_SECRETS_DIR, value: /secrets}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - {name: secrets, mountPath: /secrets}
+            - {name: tmp, mountPath: /tmp}
+            - {name: vault-token, mountPath: /var/run/secrets/vault, readOnly: true}
+            {{- if .Values.ca.configMap }}
+            - {name: ca, mountPath: /etc/simple-cd/ca, readOnly: true}
+            {{- end }}
+      volumes:
+        # Job secrets stay in memory and never touch the node's disk.
+        - name: secrets
+          emptyDir: {medium: Memory, sizeLimit: 16Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}
+        # A short-lived token only Vault accepts; the agent re-reads it at every login.
+        - name: vault-token
+          projected:
+            sources:
+              - serviceAccountToken: {audience: vault, expirationSeconds: 600, path: token}
+        {{- if .Values.ca.configMap }}
+        - name: ca
+          configMap: {name: {{ .Values.ca.configMap }}}
+        {{- end }}

@@ -40,7 +40,7 @@ Reasons from the first table apply to every target of the project; the second ta
 | `deploy.json: ...` | The manifest is invalid, for example `must be pinned by a sha256 digest`, `must include the registry host` or `duplicate image name`. Use `cd-publish`, it validates the same rules. |
 | `image missing in registry: <repo>@<digest>` | The digest does not exist in the registry, or it was deleted. Push it again, or build a new artifact. |
 | `chart missing in registry: <repo>@<version>` | The chart version was not pushed under the name in `helm.chart`. Check the chart name and the `helm push` target. |
-| `image not found or not accessible: ...` | The registry refused access. Registries such as GHCR answer the same way for missing and private images. For private images, an administrator has to give the server [registry credentials](../admin/installation.md#secret). |
+| `image not found or not accessible: ...` | The registry refused access. Registries such as GHCR answer the same way for missing and private images. For private images, an administrator has to give the server [registry credentials](../admin/installation.md#server-secrets). |
 
 simple-cd checks the registry when the artifact arrives and again right before each deploy.
 A registry that is down at arrival does not mark the artifact; the check before the deploy catches it.
@@ -78,6 +78,7 @@ A registry that is down at arrival does not mark the artifact; the check before 
 | The target is in maintenance | Ask the person in the maintenance note. Nobody deploys until it ends. |
 | Another deployment is running for this slot | Wait until it finishes. |
 | Registry check failed | The registry could not be reached right now (HTTP 502). Try again. |
+| The target agent is offline | The target agent was not seen for 30 seconds. Try again once it is back; ask an administrator when it stays offline. |
 
 ## The deployment failed
 
@@ -86,8 +87,12 @@ Each step starts with `==>`, the last lines before `==> FAILED:` tell what went 
 
 | Log message | Likely cause |
 |---|---|
-| `vault login (role ...)` | The executor cannot log in to Vault. Administrators: check the Vault Kubernetes auth role. |
-| `vault secret "..." has no key "..."` | A secret in Vault lacks a key, see [secret conventions](../admin/vault.md#secret-conventions). |
+| `vault login at ...` | The executor or target agent cannot log in to Vault. Administrators: check its auth role. |
+| `vault secret "..." has no key "..."` | The target's secret in Vault lacks a key, see [keys of a target secret](../admin/vault.md#keys-of-a-target-secret). |
+| `deployments are frozen by vault secret ...` | An administrator froze deployments in Vault. |
+| `the job is ... this target agent ...`, `chart ... is not in the registries this target agent allows` | The target agent refused the job because it does not match its installation. Administrators: compare the configuration with the target agent. |
+| a Compose policy message such as `bind mount ... is outside ...` | The target agent refused the Compose file, see [Compose policy](../admin/target-agents.md#compose-policy). |
+| `target agent did not pick up the deployment`, `target agent lost` | The target agent did not take or finish the job in time. Deploy again once it shows online. |
 | `namespace ... exists and is not managed by simple-cd` | A namespace with the preview name exists without simple-cd's labels. simple-cd never adopts or deletes it. |
 | `helm upgrade` errors, `context deadline exceeded` | The chart failed to become ready within the timeout. Check the pods in the target namespace. |
 | `Host key verification failed` | The VM's host key does not match `known_hosts` in Vault. |

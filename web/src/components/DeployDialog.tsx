@@ -100,6 +100,14 @@ export function DeployDialog({ target, artifact, onClose }: { target: Target; ar
           </div>
         )}
 
+        {target.agent && !target.agent.ready && (
+          <div className="callout callout-warn">
+            {target.agent.online
+              ? `The target agent of ${target.id} reports a failed check. The deployment may fail.`
+              : `The target agent of ${target.id} is offline. simple-cd cannot deploy until it reconnects.`}
+          </div>
+        )}
+
         {maintenance && (
           <div className="callout callout-warn">
             {target.id} is in maintenance{target.maintenance?.reason ? `: ${target.maintenance.reason}` : ''}. Nobody can deploy until it ends.
@@ -172,6 +180,8 @@ function describeError(e: unknown, canOverride: boolean): string {
     }
     case 'maintenance':
       return 'The target is in maintenance. Nobody can deploy until it ends.';
+    case 'agent_offline':
+      return 'The target agent is offline. Try again once it is back; the target page shows when it was last seen.';
     case 'slot_busy':
       return 'Another deployment is running for this slot. Wait until it finishes, then try again.';
     case 'not_deployable':

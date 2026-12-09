@@ -423,7 +423,7 @@ var mcpTools = []mcpTool{
 		},
 	},
 	{
-		Name: "get_target", Title: "Get target", Description: "One target with its last 50 deployments and its lock history.",
+		Name: "get_target", Title: "Get target", Description: "One target with its last 50 deployments and its lock history; for a target with a target agent also whether the agent is online, its checks, and the install state with drift.",
 		InputSchema: schema([]string{"target"}, map[string]any{"target": targetProp}), Annotations: readOnly,
 		call: func(s *Server, ctx context.Context, api http.Handler, u core.User, args json.RawMessage) (int, []byte) {
 			var a struct{ Target string }

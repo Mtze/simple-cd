@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Creates the end-to-end environment: a kind cluster running Vault, Keycloak,
-# Postgres, a fake GitHub API and simple-cd (installed with its own chart),
-# next to a local OCI registry. Safe to run again; it rebuilds and redeploys.
+# Postgres, a fake GitHub API, simple-cd (installed with its own chart) and two
+# Helm target agents (installed with Terraform), next to a local OCI registry
+# and a Compose target agent with its own Docker daemon. Safe to run again;
+# it rebuilds and redeploys.
 #
-# Needs docker, kubectl, helm, openssl and kind ($KIND, default "kind").
+# Needs docker, kubectl, helm, terraform, openssl and kind ($KIND, default "kind").
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -56,15 +58,8 @@ for d in postgres vault keycloak fake-github; do
   k -n simple-cd rollout status "deploy/$d" --timeout 5m
 done
 
-step "Vault: Kubernetes auth and secrets"
-vault() { k -n simple-cd exec -i deploy/vault -- vault "$@"; }
-vault auth list | grep -q '^kubernetes/' || vault auth enable kubernetes
-vault write auth/kubernetes/config kubernetes_host=https://kubernetes.default.svc
-printf 'path "secret/data/cd/*" { capabilities = ["read"] }\n' | vault policy write simple-cd-executor -
-vault write auth/kubernetes/role/simple-cd-executor \
-  bound_service_account_names=simple-cd-executor bound_service_account_namespaces=simple-cd \
-  policies=simple-cd-executor ttl=15m
-
+step "Vault and target agents (Terraform)"
+openssl genrsa -out "$TMP/github.pem" 2048 2>/dev/null
 token=""
 until [ -n "$token" ]; do
   token=$(k -n default get secret e2e-deployer-token -o jsonpath='{.data.token}' | base64 -d)
@@ -79,22 +74,45 @@ users: [{name: deployer, user: {token: "$token"}}]
 contexts: [{name: kind, context: {cluster: kind, user: deployer}}]
 current-context: kind
 EOF
-vault kv put secret/cd/clusters/kind kubeconfig=- <"$TMP/kubeconfig" >/dev/null
-vault kv put secret/cd/values/e2e-test values='greeting: hello from vault' >/dev/null
+# Vault checks the agents' service account tokens with the cluster's signing key.
+docker exec "$CLUSTER-control-plane" cat /etc/kubernetes/pki/sa.pub >"$TMP/sa.pub"
+terraform -chdir=e2e/terraform init -input=false -upgrade >/dev/null
+terraform -chdir=e2e/terraform apply -input=false -auto-approve \
+  -var image_tag="$TAG" -var sa_pubkey="$(cat "$TMP/sa.pub")" -var push_kubeconfig="$(cat "$TMP/kubeconfig")" -var github_private_key="$(cat "$TMP/github.pem")" \
+  -var kubernetes_ca_cert="$(echo "$ca" | base64 -d)"
 
 step "simple-cd"
-openssl genrsa -out "$TMP/github.pem" 2048 2>/dev/null
-k -n simple-cd create secret generic simple-cd \
-  --from-literal=database-url='postgres://simplecd:simplecd@postgres:5432/simplecd?sslmode=disable' \
-  --from-literal=oidc-client-secret=dev-secret \
-  --from-file=github-private-key="$TMP/github.pem" \
-  --from-literal=github-webhook-secret=e2e-webhook-secret \
-  --dry-run=client -o yaml | k apply -f -
+# The server reads its secrets from Vault (secret/simple-cd/server, written by Terraform above).
 helm upgrade --install simple-cd deploy/helm/simple-cd --kube-context "$CTX" -n simple-cd \
   -f e2e/values.yaml --set image.tag="$TAG" --set executor.tag="$TAG" --wait --timeout 5m
+for t in e2e-agent e2e-previews; do
+  k -n "simple-cd-agent-$t" rollout status deploy/simple-cd-agent --timeout 3m
+done
+
+step "Compose target agent"
+# A Docker-in-Docker daemon stands in for the VM, on the kind network so it
+# pulls kind-registry:5000 like the cluster does. The agent runs next to it
+# as the Ansible role would start it, and reaches simple-cd and Vault through
+# the NodePorts of the kind node.
+docker rm -f "$CLUSTER-compose" "$CLUSTER-compose-agent" >/dev/null 2>&1 || true
+docker run -d --name "$CLUSTER-compose" --network kind --privileged -e DOCKER_TLS_CERTDIR= \
+  docker:28-dind --insecure-registry=kind-registry:5000 >/dev/null
+terraform -chdir=e2e/terraform output -raw compose_approle >"$TMP/approle"
+docker create --name "$CLUSTER-compose-agent" --network kind --user 0:0 \
+  -v /opt/simple-cd/e2e-compose \
+  -e DOCKER_HOST="tcp://$CLUSTER-compose:2375" \
+  -e SIMPLECD_AGENT_SERVER="http://$CLUSTER-control-plane:30080" \
+  -e VAULT_ADDR="http://$CLUSTER-control-plane:30083" \
+  -e SIMPLECD_AGENT_VAULT_AUTH=approle:simple-cd-approle:/run/approle \
+  -e SIMPLECD_AGENT_REGISTRIES=kind-registry:5000/e2e/ \
+  -e SIMPLECD_REGISTRY_PLAIN_HTTP=kind-registry:5000 \
+  "$PUSH/simple-cd-executor:$TAG" agent >/dev/null
+docker cp "$TMP/approle" "$CLUSTER-compose-agent:/run/approle"
+docker start "$CLUSTER-compose-agent" >/dev/null
 
 step "Ready"
 echo "simple-cd    http://127.0.0.1:18080"
 echo "Keycloak     http://127.0.0.1:18081 (as http://keycloak:18081 for the issuer)"
 echo "fake GitHub  http://127.0.0.1:18082"
+echo "Vault        http://127.0.0.1:18083 (token root)"
 echo "Run the test with: make e2e"

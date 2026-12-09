@@ -13,7 +13,7 @@ Background: `docs/contributors/releasing.md`.
 1. **Check main is green.** `gh run list --branch main --limit 5`; the CI, Images and Docs runs of the release commit must pass. Run the `verify-change` skill locally if in doubt.
 2. **Pick the version** (Semantic Versioning). Breaking entries in the changelog (**Breaking:**) mean a minor bump before 1.0 and a major bump after.
 3. **Changelog.** Move everything under `## [Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD` and leave an empty Unreleased section.
-4. **Chart.** Set `version` and `appVersion` in `deploy/helm/simple-cd/Chart.yaml` to `X.Y.Z`. The chart uses `appVersion` as the default image tag.
+4. **Charts.** Set `version` and `appVersion` in `deploy/helm/simple-cd/Chart.yaml` and `deploy/helm/simple-cd-agent/Chart.yaml` to `X.Y.Z`, and the `chart_version` default in `deploy/terraform/target/variables.tf`. The charts use `appVersion` as the default image tag.
 5. **Docs.** Update version examples that name the previous release (README install, `docs/admin/installation.md`, `Mtze/simple-cd/cd-publish@...` in the user docs). Once a release exists, the install instructions should pin it instead of `edge`.
 6. **Commit** "Release X.Y.Z" on main and push.
 7. **Tag** the commit and push the tag:
@@ -35,5 +35,5 @@ Background: `docs/contributors/releasing.md`.
    gh release create vX.Y.Z --title "simple-cd X.Y.Z" --notes-file <section.md>
    ```
 
-The chart is not published to a registry; users install it from a checkout of the tag.
+The tag also pushes both charts to `oci://ghcr.io/mtze/charts` (`simple-cd` and `simple-cd-agent`, version `X.Y.Z`); check them with `gh api /users/Mtze/packages/container/charts%2Fsimple-cd-agent/versions --jq '.[0].metadata.container.tags'`.
 When executor tool versions change (`helm`, `kubectl`, `ansible-core`), the pinned checksums in the Dockerfiles change with them.

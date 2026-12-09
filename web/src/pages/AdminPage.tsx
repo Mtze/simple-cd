@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api, errorMessage } from '../api/client';
 import type { AuditEvent, RoleList } from '../api/types';
-import { ErrorBox, Loading, RelTime } from '../components/common';
+import { AgentBadge, ErrorBox, Loading, RelTime, TypeBadge } from '../components/common';
+import { Link } from '../lib/router';
 import { PreviewTable } from '../components/tables';
 import { useMe } from '../lib/me';
 import { navigate, useLocation } from '../lib/router';
@@ -35,11 +36,14 @@ export function AdminPage() {
         <button type="button" role="tab" className="tab" aria-selected={tab === 'previews'} onClick={() => navigate(`${pathname}?tab=previews`, { replace: true })}>
           Previews
         </button>
+        <button type="button" role="tab" className="tab" aria-selected={tab === 'agents'} onClick={() => navigate(`${pathname}?tab=agents`, { replace: true })}>
+          Agents
+        </button>
         <button type="button" role="tab" className="tab" aria-selected={tab === 'roles'} onClick={() => navigate(`${pathname}?tab=roles`, { replace: true })}>
           Roles
         </button>
       </div>
-      <div className="section">{tab === 'previews' ? <AdminPreviews /> : tab === 'roles' ? <AdminRoles /> : <AuditLog />}</div>
+      <div className="section">{tab === 'previews' ? <AdminPreviews /> : tab === 'agents' ? <AdminAgents /> : tab === 'roles' ? <AdminRoles /> : <AuditLog />}</div>
     </div>
   );
 }
@@ -56,6 +60,58 @@ function AdminPreviews() {
         </div>
       )}
       <PreviewTable previews={res.data} onChanged={res.reload} admin />
+    </>
+  );
+}
+
+function AdminAgents() {
+  const res = useApi('admin-agents', api.agents, 15000);
+  if (!res.data) return res.error ? <ErrorBox error={res.error} /> : <Loading />;
+  const { agents, vaultError } = res.data;
+  return (
+    <>
+      {vaultError && <div className="callout callout-danger">Vault is not reachable, so agents cannot sign in: {vaultError}</div>}
+      {agents.length === 0 && <p className="muted">No target uses a target agent.</p>}
+      {agents.length > 0 && (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Target</th>
+                <th>Status</th>
+                <th>Host</th>
+                <th>Version</th>
+                <th>Last seen</th>
+                <th>Checks</th>
+              </tr>
+            </thead>
+            <tbody>
+              {agents.map((a) => (
+                <tr key={a.target}>
+                  <td>
+                    {a.configured ? <Link href={`/targets/${encodeURIComponent(a.target)}`}>{a.target}</Link> : a.target}{' '}
+                    {a.type && <TypeBadge type={a.type} />}
+                    {!a.configured && <span className="badge status-orphaned">not in the configuration</span>}
+                  </td>
+                  <td>{a.agent.lastSeen ? <AgentBadge agent={a.agent} /> : <span className="muted">never connected</span>}</td>
+                  <td>{a.agent.host}</td>
+                  <td>{a.agent.version}</td>
+                  <td>{a.agent.lastSeen && <RelTime at={a.agent.lastSeen} />}</td>
+                  <td>
+                    <ul className="plain-list">
+                      {(a.agent.checks ?? []).map((c) => (
+                        <li key={c.name} className={c.ok ? undefined : 'error-text'}>
+                          {c.ok ? 'ok' : 'failed'} {c.name}{c.detail && <span className="muted"> - {c.detail}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </>
   );
 }

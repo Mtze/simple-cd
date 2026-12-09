@@ -1,0 +1,8 @@
+apiVersion: v2
+name: simple-cd-agent
+description: The simple-cd target agent for one Helm target
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://mtze.me/simple-cd/
+sources: [https://github.com/Mtze/simple-cd]

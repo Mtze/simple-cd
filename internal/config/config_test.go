@@ -15,12 +15,14 @@ defaults:
 projects:
   org/app:
     registries: [ghcr.io/org/app]
+  org/tools:
+    push: true
 targets:
   - id: app-test
     project: org/app
     type: helm
+    agent: true
     lockable: true
-    cluster: vault:secret/cd/clusters/test
     namespace: app
     values:
       replicas: 1
@@ -31,14 +33,12 @@ targets:
     previewTTL: 48h
     autoDeploy:
       from: [pr]
-    cluster: vault:secret/cd/clusters/dev
+    agent: true
   - id: app-prod
     project: org/app
     type: compose
     role: deploy:app-prod
-    host: vm1.example.org
-    ssh: vault:secret/cd/ssh/prod
-    dir: /opt/app
+    agent: true
     jobTimeout: 10m
   - id: tools-vm
     project: org/tools
@@ -48,7 +48,6 @@ targets:
       ref: main
       playbook: playbooks/tools.yml
       inventory: inventories/prod
-      credentials: vault:secret/cd/ssh/tools
 `
 
 func TestParseValid(t *testing.T) {
@@ -63,8 +62,8 @@ func TestParseValid(t *testing.T) {
 	if test.Release != "app" {
 		t.Errorf("default release = %q", test.Release)
 	}
-	if test.Values.Inline["replicas"] != 1 {
-		t.Errorf("inline values = %v", test.Values.Inline)
+	if test.Values["replicas"] != 1 {
+		t.Errorf("inline values = %v", test.Values)
 	}
 	if c.LockDuration(test) != 2*time.Hour {
 		t.Errorf("lock duration = %v", c.LockDuration(test))
@@ -74,6 +73,12 @@ func TestParseValid(t *testing.T) {
 		t.Errorf("preview ttl = %v", c.PreviewTTL(prev))
 	}
 	prod, _ := c.Target("app-prod")
+	if prod.Dir != "/opt/simple-cd/app-prod" {
+		t.Errorf("compose agent dir = %q", prod.Dir)
+	}
+	if c.AllowsPush("org/app") || !c.AllowsPush("Org/Tools") {
+		t.Errorf("push permission wrong")
+	}
 	if c.JobTimeout(prod) != 10*time.Minute || c.JobTimeout(test) != 30*time.Minute {
 		t.Errorf("job timeouts wrong")
 	}
@@ -97,25 +102,38 @@ func TestParseValid(t *testing.T) {
 func TestParseRejects(t *testing.T) {
 	cases := map[string]struct{ yaml, want string }{
 		"unknown key": {`targets: [{id: a, project: o/r, type: helm, clustr: x}]`, "clustr"},
-		"bad id":      {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: A_B, project: o/r, type: compose, host: h, ssh: "vault:x", dir: /d}]`, "id must be"},
+		"bad id":      {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: A_B, project: o/r, type: compose, agent: true}]`, "id must be"},
 		"duplicate": {`defaults: {registries: [r/]}
 targets:
-  - {id: a, project: o/r, type: compose, host: h, ssh: "vault:x", dir: /d}
-  - {id: a, project: o/r, type: compose, host: h, ssh: "vault:x", dir: /d}`, "duplicate"},
-		"no registries":       {`targets: [{id: a, project: o/r, type: compose, host: h, ssh: "vault:x", dir: /d}]`, "no allowed registries"},
-		"preview lockable":    {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: helm, cluster: "vault:c", preview: true, lockable: true}]`, "cannot be lockable"},
-		"preview compose":     {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: compose, host: h, ssh: "vault:x", dir: /d, preview: true}]`, "only supported for helm"},
-		"secret inline":       {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: compose, host: h, ssh: "-----BEGIN", dir: /d}]`, "vault: reference"},
-		"relative dir":        {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: compose, host: h, ssh: "vault:x", dir: opt}]`, "absolute"},
-		"helm namespace":      {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: helm, cluster: "vault:c"}]`, "namespace is required"},
-		"bad source":          {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: helm, cluster: "vault:c", namespace: n, autoDeploy: {from: [tag]}}]`, "unknown source"},
-		"branches w/o branch": {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: helm, cluster: "vault:c", namespace: n, autoDeploy: {from: [pr], branches: [main]}}]`, "requires from"},
+  - {id: a, project: o/r, type: compose, agent: true}
+  - {id: a, project: o/r, type: compose, agent: true}`, "duplicate"},
+		"no registries":       {`targets: [{id: a, project: o/r, type: compose, agent: true}]`, "no allowed registries"},
+		"preview lockable":    {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: helm, agent: true, preview: true, lockable: true}]`, "cannot be lockable"},
+		"preview compose":     {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: compose, agent: true, preview: true}]`, "only supported for helm"},
+		"relative dir":        {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: compose, agent: true, dir: opt}]`, "absolute"},
+		"neither":             {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: helm, namespace: n}]`, "set agent: true (recommended) or push: true"},
+		"both":                {`defaults: {registries: [r/], push: true}` + "\n" + `targets: [{id: a, project: o/r, type: helm, namespace: n, agent: true, push: true}]`, "set agent: true"},
+		"push not allowed":    {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: helm, namespace: n, push: true}]`, "push targets need defaults.push"},
+		"project forbids":     {`defaults: {registries: [r/], push: true}` + "\n" + `projects: {o/r: {push: false}}` + "\n" + `targets: [{id: a, project: o/r, type: helm, namespace: n, push: true}]`, "push targets need"},
+		"ansible needs push":  {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: ansible, ansible: {source: repo, inventory: i}}]`, "push targets need"},
+		"ansible agent":       {`defaults: {registries: [r/], push: true}` + "\n" + `targets: [{id: a, project: o/r, type: ansible, agent: true, ansible: {source: repo, inventory: i}}]`, "cannot use a target agent"},
+		"compose push host":   {`defaults: {registries: [r/], push: true}` + "\n" + `targets: [{id: a, project: o/r, type: compose, push: true, dir: /d}]`, "host is required"},
+		"compose agent host":  {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: compose, agent: true, host: h}]`, "host is only for push"},
+		"id default":          {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: default, project: o/r, type: compose, agent: true}]`, "reserved"},
+		"old cluster":         {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: helm, agent: true, namespace: n, cluster: "vault:c"}]`, "key kubeconfig, in the Vault secret secret/simple-cd/targets/a"},
+		"old ssh":             {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: compose, agent: true, ssh: "vault:c"}]`, "ssh_private_key"},
+		"old registry":        {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: helm, agent: true, namespace: n, registryCredentials: "vault:c"}]`, "registry_username"},
+		"old values":          {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: helm, agent: true, namespace: n, values: "vault:c"}]`, "key values"},
+		"old credentials":     {`defaults: {registries: [r/], push: true}` + "\n" + `targets: [{id: a, project: o/r, type: ansible, ansible: {source: repo, inventory: i, credentials: "vault:c"}}]`, "ansible.credentials was removed"},
+		"helm namespace":      {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: helm, agent: true}]`, "namespace is required"},
+		"bad source":          {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: helm, agent: true, namespace: n, autoDeploy: {from: [tag]}}]`, "unknown source"},
+		"branches w/o branch": {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: helm, agent: true, namespace: n, autoDeploy: {from: [pr], branches: [main]}}]`, "requires from"},
 		"ansible missing":     {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: ansible}]`, "ansible block"},
 		"bad duration":        {`defaults: {lockDuration: soon}`, "invalid duration"},
-		"ansible no ref":      {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: ansible, ansible: {source: "git@x:y.git", playbook: p.yml, inventory: i, credentials: "vault:c"}}]`, "ansible.ref is required"},
+		"ansible no ref":      {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: ansible, ansible: {source: "git@x:y.git", playbook: p.yml, inventory: i}}]`, "ansible.ref is required"},
 		"negative default":    {`defaults: {registries: [r/], jobTimeout: -1m}`, "defaults.jobTimeout must be positive"},
-		"url scheme":          {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: helm, cluster: "vault:c", namespace: n, url: "javascript:alert(1)"}]`, "url must be"},
-		"url pr not preview":  {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: helm, cluster: "vault:c", namespace: n, url: "https://pr-{pr}.example.org"}]`, "only works for preview"},
+		"url scheme":          {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: helm, agent: true, namespace: n, url: "javascript:alert(1)"}]`, "url must be"},
+		"url pr not preview":  {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: helm, agent: true, namespace: n, url: "https://pr-{pr}.example.org"}]`, "only works for preview"},
 		"bad type":            {`defaults: {registries: [r/]}` + "\n" + `targets: [{id: a, project: o/r, type: k8s}]`, "type must be"},
 	}
 	for name, tc := range cases {
@@ -195,8 +213,8 @@ func TestAllowsMCP(t *testing.T) {
 	c, err := Parse([]byte(`
 defaults: {registries: [ghcr.io/org/]}
 targets:
-  - {id: open, project: org/app, type: helm, cluster: "vault:c", namespace: a}
-  - {id: closed, project: org/app, type: helm, cluster: "vault:c", namespace: b, mcp: false}
+  - {id: open, project: org/app, type: helm, agent: true, namespace: a}
+  - {id: closed, project: org/app, type: helm, agent: true, namespace: b, mcp: false}
 `))
 	if err != nil {
 		t.Fatal(err)
