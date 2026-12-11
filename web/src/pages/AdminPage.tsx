@@ -39,11 +39,14 @@ export function AdminPage() {
         <button type="button" role="tab" className="tab" aria-selected={tab === 'agents'} onClick={() => navigate(`${pathname}?tab=agents`, { replace: true })}>
           Agents
         </button>
+        <button type="button" role="tab" className="tab" aria-selected={tab === 'fragments'} onClick={() => navigate(`${pathname}?tab=fragments`, { replace: true })}>
+          Fragments
+        </button>
         <button type="button" role="tab" className="tab" aria-selected={tab === 'roles'} onClick={() => navigate(`${pathname}?tab=roles`, { replace: true })}>
           Roles
         </button>
       </div>
-      <div className="section">{tab === 'previews' ? <AdminPreviews /> : tab === 'agents' ? <AdminAgents /> : tab === 'roles' ? <AdminRoles /> : <AuditLog />}</div>
+      <div className="section">{tab === 'previews' ? <AdminPreviews /> : tab === 'agents' ? <AdminAgents /> : tab === 'fragments' ? <AdminFragments /> : tab === 'roles' ? <AdminRoles /> : <AuditLog />}</div>
     </div>
   );
 }
@@ -60,6 +63,52 @@ function AdminPreviews() {
         </div>
       )}
       <PreviewTable previews={res.data} onChanged={res.reload} admin />
+    </>
+  );
+}
+
+function AdminFragments() {
+  const res = useApi('admin-fragments', api.fragments, 15000);
+  if (!res.data) return res.error ? <ErrorBox error={res.error} /> : <Loading />;
+  const { fragments } = res.data;
+  if (fragments.length === 0) {
+    return <p className="muted">No project fragments. Every project and target comes from the configuration file.</p>;
+  }
+  return (
+    <>
+      <p className="muted">
+        Projects that come from a ConfigMap in the namespace of simple-cd, next to the configuration file. A rejected
+        fragment keeps its last accepted content, and the other projects are not affected.
+      </p>
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>ConfigMap</th>
+              <th>Project</th>
+              <th>Targets</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {fragments.map((f) => (
+              <tr key={f.name}>
+                <td>{f.name}</td>
+                <td>{f.project && f.accepted ? <Link href={`/projects/${f.project}`}>{f.project}</Link> : f.project}</td>
+                <td>{f.accepted ? f.targets : ''}</td>
+                <td>
+                  {!f.error && 'active'}
+                  {f.error && (
+                    <span className="error-text">
+                      {f.accepted ? 'rejected, the last accepted content stays active' : 'rejected, not active'}: {f.error}
+                    </span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </>
   );
 }

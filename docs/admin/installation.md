@@ -94,6 +94,7 @@ The chart lives in the repository at `deploy/helm/simple-cd`.
 | `github.apiURL` | `https://api.github.com` | GitHub API URL, change for GitHub Enterprise Server |
 | `github.gitSSHHost` | `github.com` | SSH host for cloning Ansible playbooks from the app repository |
 | `config` | one default registry, no targets | the [target configuration](configuration.md), rendered into a ConfigMap |
+| `configFragments.enabled` | `false` | also read projects and targets from labelled ConfigMaps in the release namespace, see [project fragments](configuration.md#project-fragments) |
 | `service.type`, `service.port` | `ClusterIP`, `80` | Service |
 | `httpRoute.enabled`, `parentRefs`, `hostnames`, `annotations` | `false`, `[]`, `[cd.example.org]`, `{}` | HTTPRoute (`gateway.networking.k8s.io/v1`); `parentRefs` names your Gateway and is required when enabled |
 | `networkPolicy.enabled`, `egress` | `false`, `[]` | a NetworkPolicy for the server pods: ingress to the http port, egress only to DNS and the `egress` rules; list Postgres, Keycloak, Vault, the Kubernetes API, GitHub and the registries there |
@@ -152,9 +153,10 @@ Update the server before its target agents: target agents accept older servers.
 | Namespace `simple-cd-executors` | holds the executor Jobs and their service accounts, Pod Security `restricted` enforced |
 | one ServiceAccount per push target in `simple-cd-executors` | named like the target, the identity of its executor Jobs for the Vault login. They have no Kubernetes permissions |
 | Role and RoleBinding in `simple-cd-executors` | the server may create, get, list and delete Jobs, read pods and pod logs, and get service accounts there, nowhere else |
+| Role and RoleBinding `<release>-config-fragments` | only with `configFragments.enabled`: the server may list and patch ConfigMaps in its own namespace, to read project fragments and write their receipt |
 | Service, optional HTTPRoute | HTTP on port 8080 behind the Service; the route sends all paths of the host names to it |
 
-The last three only with `executor.enabled`.
+The namespace, the service accounts and the Role in `simple-cd-executors` only with `executor.enabled`.
 A push target added outside `values.config` needs its service account; until it exists, its deployments fail with "service account <id> is missing".
 
 ### Gateway

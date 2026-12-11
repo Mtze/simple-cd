@@ -47,6 +47,13 @@ oidc:
   # Empty turns the /mcp endpoint off.
   mcpClientID: ""
 
+# Project fragments: with enabled, the server also reads projects and targets
+# from ConfigMaps in its own namespace that carry the label
+# simple-cd/config: project, one project each (docs/admin/configuration.md).
+# Whoever may write ConfigMaps in this namespace can then configure targets.
+configFragments:
+  enabled: false
+
 github:
   appID: ""
   apiURL: https://api.github.com

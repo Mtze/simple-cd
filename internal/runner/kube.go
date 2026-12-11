@@ -76,6 +76,9 @@ func (k *Kube) request(ctx context.Context, method, path string, body any) (*htt
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+		if method == http.MethodPatch {
+			req.Header.Set("Content-Type", "application/merge-patch+json")
+		}
 	}
 	if k.TokenFile != "" {
 		tok, err := os.ReadFile(k.TokenFile)

@@ -73,3 +73,32 @@ describe('AdminPage agents', () => {
     expect(screen.getByText(/Vault is not reachable/)).toBeTruthy();
   });
 });
+
+describe('AdminPage fragments', () => {
+  it('shows active and rejected project fragments', async () => {
+    window.history.replaceState(null, '', '/admin?tab=fragments');
+    mockFetch({
+      'GET /api/admin/fragments': () =>
+        json(200, {
+          fragments: [
+            { name: 'app', project: 'org/app', targets: 2, accepted: 'abc' },
+            { name: 'old', project: 'org/old', targets: 1, accepted: 'def', error: 'target "x": duplicate id' },
+            { name: 'bad', project: '', targets: 0, accepted: '', error: 'project must be owner/repo' },
+          ],
+        }),
+    });
+    renderWithMe(<AdminPage />, { ...ME, isAdmin: true });
+
+    expect(await screen.findByRole('link', { name: 'org/app' })).toBeTruthy();
+    expect(screen.getByText('active')).toBeTruthy();
+    expect(screen.getByText(/the last accepted content stays active: target "x": duplicate id/)).toBeTruthy();
+    expect(screen.getByText(/rejected, not active: project must be owner\/repo/)).toBeTruthy();
+  });
+
+  it('says so when there are none', async () => {
+    window.history.replaceState(null, '', '/admin?tab=fragments');
+    mockFetch({ 'GET /api/admin/fragments': () => json(200, { fragments: [] }) });
+    renderWithMe(<AdminPage />, { ...ME, isAdmin: true });
+    expect(await screen.findByText(/No project fragments/)).toBeTruthy();
+  });
+});

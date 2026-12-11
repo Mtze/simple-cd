@@ -84,6 +84,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/admin/previews", s.admin(s.allPreviews))
 	api.HandleFunc("GET /api/admin/roles", s.admin(s.roles))
 	api.HandleFunc("GET /api/admin/agents", s.admin(s.agents))
+	api.HandleFunc("GET /api/admin/fragments", s.admin(s.fragments))
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeError(w, 404, "not_found", "not found") })
 	mux.Handle("/api/", noStore(s.csrf(s.Auth.Middleware(api))))
 	mux.Handle("/mcp", noStore(s.mcp(api)))
@@ -635,6 +636,16 @@ func (s *Server) roles(w http.ResponseWriter, r *http.Request) {
 		"clientId": s.ClientID, "roles": core.Roles(s.Config.Get()),
 		"realmSettingsUrl": realmSettingsURL(s.Issuer),
 	})
+}
+
+// fragments lists the project fragments of the configuration with their
+// receipt, so an admin sees why a project's fragment is not active.
+func (s *Server) fragments(w http.ResponseWriter, r *http.Request) {
+	list := s.Config.Fragments()
+	if list == nil {
+		list = []config.FragmentStatus{}
+	}
+	writeJSON(w, 200, map[string]any{"fragments": list})
 }
 
 // realmSettingsURL turns a Keycloak issuer (https://kc/realms/main, or

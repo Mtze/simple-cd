@@ -29,5 +29,6 @@ The [design record](../design.md) (German) holds the discussion that led to them
 | [0015](0015-target-agents-for-helm-and-compose.md) | Target agents for Helm and Compose targets | Accepted |
 | [0016](0016-secrets-only-in-vault-with-policy-per-reader.md) | Secrets only in Vault, one policy per reader | Accepted |
 | [0017](0017-setup-with-terraform-modules.md) | Setup with Terraform modules | Accepted |
+| [0018](0018-project-fragments-in-configmaps.md) | Project fragments in ConfigMaps, one Terraform configuration per project | Accepted |
 
 New records use the next number and the same sections: Status, Date, Context, Decision, Consequences.

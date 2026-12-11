@@ -179,7 +179,7 @@ type User = { username: string; name: string; email: string; roles: string[] };
 ```
 
 `roleRefreshSeconds` says how fast role changes in Keycloak reach the session; `0` means at the next login.
-`configError` also names a push target on a server without push runner (`SIMPLECD_EXECUTOR_IMAGE` empty).
+`configError` also names every rejected project fragment and a push target on a server without push runner (`SIMPLECD_EXECUTOR_IMAGE` empty).
 
 ### `GET /api/projects`
 
@@ -310,6 +310,22 @@ The Keycloak client roles the configuration uses: `platform-admin`, `viewer`, th
   "realmSettingsUrl": "https://keycloak.example.org/admin/main/console/#/main/realm-settings",
   "roles": [{ "name": "project:org/app:developer", "description": "simple-cd: deploy org/app" }]
 }
+```
+
+### `GET /api/admin/fragments` (platform admin)
+
+The [project fragments](../admin/configuration.md#project-fragments) of the configuration with their receipt; an empty list when there are none or fragments are off.
+
+```ts
+type FragmentList = {
+  fragments: {
+    name: string;      // name of the ConfigMap
+    project: string;   // empty when the fragment names none
+    targets: number;   // targets of the active content
+    accepted: string;  // SHA-256 of the active content, empty when none is active
+    error?: string;    // why the current content is not active
+  }[];
+};
 ```
 
 ### `GET /api/admin/agents` (platform admin)

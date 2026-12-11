@@ -282,6 +282,39 @@ func TestAdminRoles(t *testing.T) {
 	}
 }
 
+// oneFragment is a config.FragmentSource with a single broken fragment.
+type oneFragment struct{}
+
+func (oneFragment) List(context.Context) ([]config.Fragment, error) {
+	return []config.Fragment{{Name: "broken", Data: []byte("project: nope")}}, nil
+}
+func (oneFragment) Receipt(context.Context, string, string, string) error { return nil }
+
+func TestAdminFragments(t *testing.T) {
+	e := setup(t)
+	if resp, _ := e.do(t, &dev, "GET", "/api/admin/fragments", nil); resp.StatusCode != 403 {
+		t.Fatalf("dev: %d", resp.StatusCode)
+	}
+	resp, out := e.do(t, &admin, "GET", "/api/admin/fragments", nil)
+	if list, ok := out["fragments"].([]any); resp.StatusCode != 200 || !ok || len(list) != 0 {
+		t.Fatalf("without fragments: %d %v", resp.StatusCode, out)
+	}
+
+	if err := e.s.Config.UseFragments(context.Background(), oneFragment{}); err != nil {
+		t.Fatal(err)
+	}
+	_, out = e.do(t, &admin, "GET", "/api/admin/fragments", nil)
+	list, _ := out["fragments"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["name"] != "broken" || list[0].(map[string]any)["error"] == "" {
+		t.Fatalf("fragments %v", out)
+	}
+	// The banner of a platform admin names the fragment too.
+	_, me := e.do(t, &admin, "GET", "/api/me", nil)
+	if msg, _ := me["configError"].(string); !strings.Contains(msg, "project fragment broken") {
+		t.Fatalf("configError %q", msg)
+	}
+}
+
 func TestRealmSettingsURL(t *testing.T) {
 	for issuer, want := range map[string]string{
 		"https://kc.example.org/realms/main/":    "https://kc.example.org/admin/main/console/#/main/realm-settings",
