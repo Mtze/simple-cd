@@ -744,3 +744,86 @@ func kcAdmin(t *testing.T, method, path string, body any) []map[string]any {
 	json.Unmarshal(data, &out)
 	return out
 }
+
+// TestProjectFragment checks the project that e2e/terraform-project adds
+// through a ConfigMap: the server accepted it, the Keycloak roles the modules
+// create are the ones the server expects, and a group that the module
+// project grants a role passes it on to its members.
+func TestProjectFragment(t *testing.T) {
+	admin := newClient()
+	login(t, admin, "root")
+
+	var frags struct {
+		Fragments []struct {
+			Name, Project, Accepted, Error string
+			Targets                        int
+		}
+	}
+	api(t, admin, "GET", "/api/admin/fragments", nil, &frags, 200)
+	if len(frags.Fragments) != 1 || frags.Fragments[0].Project != "Example/Fragment" ||
+		frags.Fragments[0].Targets != 2 || frags.Fragments[0].Accepted == "" || frags.Fragments[0].Error != "" {
+		t.Fatalf("fragments: %+v", frags.Fragments)
+	}
+	cm := kubectlJSON[struct {
+		Metadata struct{ Annotations map[string]string }
+	}](t, "-n", "simple-cd", "get", "configmap", frags.Fragments[0].Name)
+	if cm.Metadata.Annotations["simple-cd/accepted"] != frags.Fragments[0].Accepted {
+		t.Fatalf("receipt on the ConfigMap: %v", cm.Metadata.Annotations)
+	}
+	var detail struct {
+		Target struct {
+			Project  string
+			Lockable bool
+		}
+	}
+	api(t, admin, "GET", "/api/targets/e2e-fragment", nil, &detail, 200)
+	if detail.Target.Project != "Example/Fragment" || !detail.Target.Lockable {
+		t.Fatalf("target from the fragment: %+v", detail.Target)
+	}
+	if out, err := kubectl("-n", "simple-cd-executors", "get", "serviceaccount", "e2e-fragment-ansible"); err != nil {
+		t.Fatalf("service account of the push target: %v\n%s", err, out)
+	}
+
+	// Role names and descriptions exist in core.Roles and in the modules.
+	out, err := exec.Command("terraform", "-chdir=terraform-project", "output", "-json", "roles").Output()
+	if err != nil {
+		t.Fatalf("terraform output: %v", err)
+	}
+	var fromModules map[string]string
+	if err := json.Unmarshal(out, &fromModules); err != nil {
+		t.Fatal(err)
+	}
+	var list struct {
+		Roles []struct{ Name, Description string }
+	}
+	api(t, admin, "GET", "/api/admin/roles", nil, &list, 200)
+	fromServer := map[string]string{}
+	for _, r := range list.Roles {
+		fromServer[r.Name] = r.Description
+	}
+	for name, desc := range fromModules {
+		if fromServer[name] != desc {
+			t.Errorf("role %s: modules say %q, server says %q", name, desc, fromServer[name])
+		}
+	}
+	for name := range fromServer {
+		if _, ok := fromModules[name]; !ok && strings.Contains(name, "fragment") {
+			t.Errorf("role %s of the server is not created by the modules", name)
+		}
+	}
+
+	// The roles exist in the server's client and reach users through the group.
+	const role = "project:example/fragment:developer"
+	c := newClient()
+	login(t, c, "guest")
+	user := kcAdmin(t, "GET", "/users?exact=true&username=guest", nil)[0]["id"]
+	group := kcAdmin(t, "GET", "/groups?exact=true&search=fragment-developers", nil)[0]["id"]
+	member := fmt.Sprintf("/users/%s/groups/%s", user, group)
+	t.Cleanup(func() { kcAdmin(t, "DELETE", member, nil) })
+	kcAdmin(t, "PUT", member, nil)
+	eventually(t, 30*time.Second, "the roles of the group in the session", func() bool {
+		var me struct{ User struct{ Roles []string } }
+		api(t, c, "GET", "/api/me", nil, &me, 200)
+		return slices.Contains(me.User.Roles, role) && slices.Contains(me.User.Roles, "deploy:e2e-fragment")
+	})
+}

@@ -1,11 +1,27 @@
 output "config" {
-  description = "The target's entry for targets in simple-cd's configuration."
+  description = "The target's entry: for targets in simple-cd's configuration file, or for the module project."
   value = merge(
-    { id = var.id, project = var.project, type = var.type },
-    var.agent ? { agent = true } : { push = true },
+    { id = var.id, type = var.type },
+    var.project != null ? { project = var.project } : {},
+    var.type == "ansible" ? {} : local.agent ? { agent = true } : { push = true },
     var.type == "helm" && !var.previews ? { namespace = var.namespace } : {},
     var.previews ? { preview = true } : {},
     var.dir != null && var.dir != local.default_dir ? { dir = var.dir } : {},
+    var.role != null ? { role = var.role } : {},
+    var.url != null ? { url = var.url } : {},
+    var.lockable ? { lockable = true } : {},
+    var.lock_duration != null ? { lockDuration = var.lock_duration } : {},
+    var.job_timeout != null ? { jobTimeout = var.job_timeout } : {},
+    var.preview_ttl != null ? { previewTTL = var.preview_ttl } : {},
+    var.auto_deploy != null ? { autoDeploy = merge(
+      { from = var.auto_deploy.from },
+      length(var.auto_deploy.branches) > 0 ? { branches = var.auto_deploy.branches } : {},
+    ) } : {},
+    var.mcp ? {} : { mcp = false },
+    var.release != null ? { release = var.release } : {},
+    var.values != null ? { values = var.values } : {},
+    var.host != null ? { host = var.host } : {},
+    var.ansible != null ? { ansible = { for k, v in var.ansible : k => v if v != null } } : {},
     var.config,
   )
 }
@@ -33,7 +49,7 @@ output "vm_setup" {
     "install -d -m 0750 ${local.dir}",
     "install -m 0600 /dev/null /etc/simple-cd-agent-${var.id}.approle",
     "# Get the secret-id as a Vault admin, with -wrap-ttl=10m when it travels through a chat or a ticket:",
-    "#   vault write -f -field=secret_id auth/${var.vault.approle.path}/role/${var.id}/secret-id",
+    "#   vault write -f -field=secret_id auth/${local.auth.path}/role/${var.id}/secret-id",
     "# and put role_id and secret_id into /etc/simple-cd-agent-${var.id}.approle as two lines:",
     "#   role_id=${vault_approle_auth_backend_role.agent[0].role_id}",
     "#   secret_id=<the secret-id>",
@@ -45,10 +61,10 @@ output "vm_setup" {
       "-v /etc/simple-cd-agent-${var.id}.approle:/run/approle:ro",
       "-v /root/.docker/config.json:/root/.docker/config.json:ro",
       "-e SIMPLECD_AGENT_SERVER=${var.server} -e VAULT_ADDR=${var.vault_address}",
-      "-e SIMPLECD_AGENT_VAULT_AUTH=approle:${var.vault.approle.path}:/run/approle",
+      "-e SIMPLECD_AGENT_VAULT_AUTH=approle:${local.auth.path}:/run/approle",
       "-e SIMPLECD_AGENT_REGISTRIES=${join(",", var.registries)}",
       local.dir != local.default_dir ? "-e SIMPLECD_AGENT_DIR=${local.dir}" : "",
-      "-e SIMPLECD_VAULT_KV_MOUNT=${var.vault.kv_mount} -e SIMPLECD_VAULT_PREFIX=${var.vault.prefix}",
+      "-e SIMPLECD_VAULT_KV_MOUNT=${local.kv_mount} -e SIMPLECD_VAULT_PREFIX=${local.prefix}",
       "${var.image}:${local.image_tag} agent",
     ])),
   ]) : null

@@ -91,6 +91,8 @@ The kind cluster is both the delivery cluster and the target cluster.
 `e2e/up.sh` applies `e2e/terraform/main.tf`: the `vault` module with the cluster's `sa.pub` as signing key, a `target` module per target agent, an AppRole secret-id for the Compose target agent, the push target's kubeconfig at `secret/simple-cd/targets/e2e-test` and the server's own secrets at `secret/simple-cd/server`.
 It passes the cluster CA to the `vault` module, so Vault reviews logins as a Vault outside the cluster would, and the chart's `vault.tokenReview` binding is what lets the server and the executor Jobs in.
 The registry has no TLS, so the server and the executor get `SIMPLECD_REGISTRY_PLAIN_HTTP=kind-registry:5000`.
+Once simple-cd runs, `e2e/up.sh` applies `e2e/terraform-project/main.tf` with its own state, like one project's configuration: a Keycloak group, two targets without the `vault` input, the module `project` for `Example/Fragment`, and the module `keycloak` with client ids of its own.
+`TestProjectFragment` checks the receipt, the targets, the service account of the push target, that the modules' roles are the ones `GET /api/admin/roles` lists, and that a member of the group gets them.
 
 The test (`e2e/e2e_test.go`) covers:
 

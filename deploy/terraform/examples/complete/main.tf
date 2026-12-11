@@ -1,6 +1,10 @@
-# A complete setup: the Vault part once, four targets, and the simple-cd release
-# whose configuration lists them. Secret values and AppRole secret-ids stay outside
-# Terraform, see docs/plans/vault-secrets.md.
+# A complete setup of one simple-cd instance: the Vault part and the Keycloak
+# clients once, four targets, and the simple-cd release whose configuration
+# lists them. Secret values and AppRole secret-ids stay outside Terraform, see
+# docs/plans/vault-secrets.md.
+#
+# Projects with their own Terraform configuration add themselves as project
+# fragments instead, see examples/project; the release turns them on below.
 
 terraform {
   required_version = ">= 1.9"
@@ -14,6 +18,10 @@ terraform {
     helm = {
       source  = "hashicorp/helm"
       version = ">= 3.0"
+    }
+    keycloak = {
+      source  = "keycloak/keycloak"
+      version = ">= 5.0"
     }
   }
 }
@@ -35,6 +43,11 @@ locals {
 
 provider "vault" {
   address = local.vault_address
+}
+
+# Credentials come from the environment (KEYCLOAK_CLIENT_ID, KEYCLOAK_CLIENT_SECRET).
+provider "keycloak" {
+  url = "https://keycloak.example.org"
 }
 
 # The cluster that runs simple-cd.
@@ -66,6 +79,22 @@ module "vault" {
   kubernetes_ca_cert = var.simple_cd_cluster_ca
   # jwks_url instead of pubkeys works where Vault reaches the cluster.
   clusters = { aet-dev = { pubkeys = var.aet_dev_pubkeys } }
+}
+
+# Both Keycloak clients and the roles platform-admin and viewer. The roles of
+# the projects in the configuration file below come from the Admin page
+# (Roles > Download Keycloak import); the module project creates its own.
+# Put the client secret into Vault once:
+#   terraform output -raw oidc_client_secret | vault kv patch secret/simple-cd/server oidc_client_secret=-
+module "keycloak" {
+  source   = "../../keycloak"
+  realm_id = "main"
+  url      = local.server
+}
+
+output "oidc_client_secret" {
+  value     = module.keycloak.client_secret
+  sensitive = true
 }
 
 module "app_test" {
@@ -136,6 +165,13 @@ resource "helm_release" "simple_cd" {
       kvMount   = module.vault.kv_mount
       prefix    = module.vault.prefix
     }
+    oidc = {
+      issuer      = "https://keycloak.example.org/realms/main"
+      clientID    = module.keycloak.client_id
+      mcpClientID = module.keycloak.mcp_client_id
+    }
+    # Projects with their own configuration, see examples/project.
+    configFragments = { enabled = true }
     config = {
       defaults = { registries = ["ghcr.io/example/"] }
       # The push target needs this; executor Jobs then run in the server's cluster.

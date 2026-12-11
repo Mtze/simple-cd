@@ -1,5 +1,5 @@
 variable "vault" {
-  description = "The outputs of the vault module. Not needed for push targets."
+  description = "The outputs of the vault module. Null finds the mounts by the names that module gives them (simple-cd-approle, simple-cd-jwt-<cluster>, the policy simple-cd-agent), for a configuration without access to that module's state."
   type = object({
     kv_mount = string
     prefix   = string
@@ -9,11 +9,18 @@ variable "vault" {
     agent_policy = string
   })
   default = null
+}
 
-  validation {
-    condition     = var.vault != null || !var.agent
-    error_message = "A target with an agent needs vault."
-  }
+variable "kv_mount" {
+  description = "Without vault: the KV v2 mount of the vault module."
+  type        = string
+  default     = "secret"
+}
+
+variable "prefix" {
+  description = "Without vault: the path prefix of the vault module."
+  type        = string
+  default     = "simple-cd"
 }
 
 variable "id" {
@@ -27,22 +34,23 @@ variable "id" {
 }
 
 variable "project" {
-  description = "Repository of the project, owner/name."
+  description = "Repository of the project, owner/name, for an entry in the configuration file. Leave it out for the module project, whose fragment names the project."
   type        = string
+  default     = null
 }
 
 variable "type" {
-  description = "helm or compose."
+  description = "helm, compose or ansible."
   type        = string
 
   validation {
-    condition     = contains(["helm", "compose"], var.type)
-    error_message = "The type must be helm or compose."
+    condition     = contains(["helm", "compose", "ansible"], var.type)
+    error_message = "The type must be helm, compose or ansible."
   }
 }
 
 variable "agent" {
-  description = "true runs the target through a target agent; false makes it a push target and creates nothing."
+  description = "true runs the target through a target agent; false makes it a push target and creates nothing. Ansible targets are always push targets."
   type        = bool
   default     = true
 }
@@ -53,7 +61,7 @@ variable "server" {
   default     = null
 
   validation {
-    condition     = var.server != null || !var.agent
+    condition     = var.server != null || !var.agent || var.type == "ansible"
     error_message = "A target with an agent needs server."
   }
 }
@@ -64,7 +72,7 @@ variable "vault_address" {
   default     = null
 
   validation {
-    condition     = var.vault_address != null || !var.agent
+    condition     = var.vault_address != null || !var.agent || var.type == "ansible"
     error_message = "A target with an agent needs vault_address."
   }
 }
@@ -173,8 +181,151 @@ variable "chart_values" {
   default     = {}
 }
 
+# ---- fields of the target's configuration entry ----
+
+variable "role" {
+  description = "An extra Keycloak client role needed to deploy, by convention deploy:<id>."
+  type        = string
+  default     = null
+}
+
+variable "url" {
+  description = "Where people open the environment; {pr} in the url of a preview target."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.url == null || can(regex("^https?://[^/]+", var.url))
+    error_message = "The url must be an http or https URL."
+  }
+  validation {
+    condition     = var.url == null || var.previews || !strcontains(coalesce(var.url, "-"), "{pr}")
+    error_message = "{pr} in url only works for preview targets."
+  }
+}
+
+variable "lockable" {
+  description = "People can lock the target."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !(var.lockable && var.previews)
+    error_message = "Preview targets cannot be lockable."
+  }
+}
+
+variable "lock_duration" {
+  description = "How long a lock lasts, for example 2h or 1d. Null means defaults.lockDuration."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.lock_duration == null || can(regex("^([0-9]+d|([0-9]+(\\.[0-9]+)?(ms|s|m|h))+)$", var.lock_duration))
+    error_message = "A duration is a Go duration (90s, 30m, 1h30m) or whole days (90d)."
+  }
+}
+
+variable "job_timeout" {
+  description = "How long one deployment may run. Null means defaults.jobTimeout."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.job_timeout == null || can(regex("^([0-9]+d|([0-9]+(\\.[0-9]+)?(ms|s|m|h))+)$", var.job_timeout))
+    error_message = "A duration is a Go duration (90s, 30m, 1h30m) or whole days (90d)."
+  }
+}
+
+variable "preview_ttl" {
+  description = "Previews: how long a preview lives. Null means defaults.previewTTL."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.preview_ttl == null || can(regex("^([0-9]+d|([0-9]+(\\.[0-9]+)?(ms|s|m|h))+)$", var.preview_ttl))
+    error_message = "A duration is a Go duration (90s, 30m, 1h30m) or whole days (90d)."
+  }
+  validation {
+    condition     = var.preview_ttl == null || var.previews
+    error_message = "preview_ttl needs previews = true."
+  }
+}
+
+variable "auto_deploy" {
+  description = "Deploy new artifacts on their own: from lists pr, branch or release; branches limits branch artifacts."
+  type = object({
+    from     = list(string)
+    branches = optional(list(string), [])
+  })
+  default = null
+
+  validation {
+    condition     = var.auto_deploy == null || length(try(var.auto_deploy.from, [])) > 0 && length(setsubtract(try(var.auto_deploy.from, []), ["pr", "branch", "release"])) == 0
+    error_message = "auto_deploy.from lists at least one of pr, branch and release."
+  }
+  validation {
+    condition     = var.auto_deploy == null || length(try(var.auto_deploy.branches, [])) == 0 || contains(try(var.auto_deploy.from, []), "branch")
+    error_message = "auto_deploy.branches needs branch in from."
+  }
+}
+
+variable "mcp" {
+  description = "false keeps coding agents from changing the target through MCP."
+  type        = bool
+  default     = true
+}
+
+variable "release" {
+  description = "Helm: the release name. Null means the repository name."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.release == null || can(regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", var.release))
+    error_message = "The release must be a valid Kubernetes name."
+  }
+}
+
+variable "values" {
+  description = "Helm: inline values, never secrets. Secret values are the key values of the target's Vault secret."
+  type        = any
+  default     = null
+}
+
+variable "host" {
+  description = "Compose push targets: the host the executor reaches over SSH."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = (var.host != null) == (var.type == "compose" && !var.agent)
+    error_message = "A Compose push target needs host, every other target none."
+  }
+}
+
+variable "ansible" {
+  description = "Ansible: where the playbook comes from. source is repo or a Git URL; a Git URL needs ref and playbook."
+  type = object({
+    source    = string
+    inventory = string
+    ref       = optional(string)
+    playbook  = optional(string)
+  })
+  default = null
+
+  validation {
+    condition     = (var.ansible != null) == (var.type == "ansible")
+    error_message = "An Ansible target needs the ansible block, every other target none."
+  }
+  validation {
+    condition     = var.ansible == null || try(var.ansible.source, "") == "repo" || try(var.ansible.ref, null) != null && try(var.ansible.playbook, null) != null
+    error_message = "An external ansible.source needs ref and playbook."
+  }
+}
+
 variable "config" {
-  description = "More fields of the target's configuration entry: lockable, role, url, autoDeploy, jobTimeout and so on."
+  description = "More fields of the target's configuration entry, for fields this module does not know yet. Merged last."
   type        = any
   default     = {}
 }

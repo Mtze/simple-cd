@@ -37,7 +37,7 @@ Options:
 - The server writes a **receipt** to the ConfigMap: the annotation `simple-cd/accepted` with the SHA-256 of the active content and `simple-cd/error` with the reason for a rejection. Whoever applies a fragment waits for the hash of what they wrote.
 - **Terraform** follows the same split:
   - one configuration per simple-cd instance with the modules `vault` and `keycloak` (both clients, the ID token mapper, the roles `platform-admin` and `viewer`) and the server's release;
-  - one configuration per project with one module `target` per target and one module `project`, which writes the fragment, waits for the receipt and creates the project's and targets' Keycloak roles with their group assignments. Groups themselves, namespaces and VMs are the project configuration's own business.
+  - one configuration per project with one module `target` per target and one module `project`, which writes the fragment, checks the receipt and creates the project's and targets' Keycloak roles with their group assignments. Groups themselves, namespaces and VMs are the project configuration's own business.
   - The module `target` gets a typed input for every target field and looks up the Vault mounts by their fixed names, so a project configuration needs no access to the state of the instance.
 - The OIDC client secret reaches Vault through one documented `vault kv patch`, not through Terraform.
 
@@ -46,7 +46,7 @@ Options:
 - A project is one Terraform configuration: its infrastructure, its targets in simple-cd, its roles. `terraform apply` fails when the server does not accept the fragment.
 - Write access to ConfigMaps in the namespace of simple-cd is now the right to configure targets, and the server may list and patch every ConfigMap there. The operations team that applies the Terraform already holds those rights.
 - ADR 0002 holds in its core: the configuration is declarative, reviewed through the repository that holds the Terraform, and not in the database. It is no longer one file.
-- A rejected fragment does not show its error in Terraform, only a timeout; the message is in the annotation and under **Admin > Fragments**.
+- A rejected fragment fails `terraform apply` with the server's reason, a few seconds after the change; the reason is also in the annotation and under **Admin > Fragments**.
 - Role names exist in `core` and in the Terraform modules; the end-to-end test compares them.
 - The state of the instance holds the Keycloak client secret, which the Keycloak provider stores whatever we do. This is an exception to ADR 0017; project states hold no secret.
 - Removing a project or a target role deletes its Keycloak role and every assignment of it.
