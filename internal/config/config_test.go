@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -188,12 +189,12 @@ func TestHolderKeepsOldConfigOnError(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(path, []byte("targets: [{id: BAD}]"), 0o600)
-	h.Reload()
+	h.Reload(context.Background())
 	if h.LastError() == nil || len(h.Get().Targets) != 4 {
 		t.Fatal("broken config replaced the active one")
 	}
 	os.WriteFile(path, []byte(strings.Replace(valid, "app-test", "app-qa", 1)), 0o600)
-	h.Reload()
+	h.Reload(context.Background())
 	if h.LastError() != nil {
 		t.Fatal(h.LastError())
 	}

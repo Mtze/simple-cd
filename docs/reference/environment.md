@@ -35,6 +35,7 @@ The pass-through variables for the executor (`VAULT_*`, `SIMPLECD_VAULT_*`) are 
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
 | `SIMPLECD_CONFIG` | yes | | path of the [target configuration](../admin/configuration.md) |
+| `SIMPLECD_CONFIG_FRAGMENTS` | no | | `true` also reads [project fragments](../admin/configuration.md#project-fragments) from ConfigMaps in the server's own namespace. Needs to run in Kubernetes with the right to list and patch ConfigMaps there. |
 | `SIMPLECD_DATABASE_URL` | yes | | Postgres connection URL |
 | `SIMPLECD_BASE_URL` | yes | | public URL, e.g. `https://cd.example.org`. Used for the OIDC redirect (`/auth/callback`), the post logout redirect, the CSRF origin check, cookie flags and HSTS (with `https://`) and log links on GitHub. |
 | `SIMPLECD_OIDC_ISSUER` | yes | | Keycloak realm URL |

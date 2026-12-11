@@ -1,7 +1,8 @@
 // Command simple-cd is the delivery server.
 //
 //	simple-cd [serve]               run the server (default)
-//	simple-cd validate config.yaml  check a target config, for CI in the config repo
+//	simple-cd validate config.yaml [project.yaml ...]
+//	                                check a target config and project fragments, for CI
 //	simple-cd migrate               apply database migrations and exit
 package main
 
@@ -72,11 +73,21 @@ func vaultCmd(args []string) error {
 }
 
 func validate(args []string) error {
-	if len(args) != 1 {
-		return errors.New("usage: simple-cd validate <config.yaml>")
+	if len(args) == 0 {
+		return errors.New("usage: simple-cd validate <config.yaml> [project.yaml ...]")
 	}
 	cfg, err := config.Load(args[0])
 	if err != nil {
+		return err
+	}
+	// More files are project fragments, checked together with the configuration.
+	fragments := map[string][]byte{}
+	for _, path := range args[1:] {
+		if fragments[path], err = os.ReadFile(path); err != nil {
+			return err
+		}
+	}
+	if cfg, err = config.Merge(cfg, fragments); err != nil {
 		return err
 	}
 	fmt.Printf("ok: %d projects, %d targets\n", len(cfg.ProjectNames()), len(cfg.Targets))
@@ -183,6 +194,15 @@ func serve() error {
 	cfg, err := config.NewHolder(env("SIMPLECD_CONFIG", ""))
 	if err != nil {
 		return err
+	}
+	if env("SIMPLECD_CONFIG_FRAGMENTS", "") == "true" {
+		k, err := runner.InCluster()
+		if err != nil {
+			return fmt.Errorf("SIMPLECD_CONFIG_FRAGMENTS: %w", err)
+		}
+		if err := cfg.UseFragments(ctx, runner.ConfigFragments{Kube: k}); err != nil {
+			return fmt.Errorf("project fragments: %w", err)
+		}
 	}
 	if err := loadServerSecrets(ctx, cfg.Get()); err != nil {
 		return fmt.Errorf("server secrets from Vault: %w", err)

@@ -197,6 +197,63 @@ The executor reads `ssh_private_key`, optionally `ssh_known_hosts` and `ssh_user
 
 See [Ansible targets](ansible.md).
 
+## Project fragments
+
+A project can bring its own part of the configuration, so that projects with separate Terraform configurations do not share one file ([ADR 0018](../adr/0018-project-fragments-in-configmaps.md)).
+A fragment is a ConfigMap in the namespace of simple-cd with the label `simple-cd/config: project` and the key `project.yaml`:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: simple-cd-project-app
+  namespace: simple-cd
+  labels:
+    simple-cd/config: project
+data:
+  project.yaml: |
+    project: example/app
+    registries: [ghcr.io/example/app]
+    targets:
+      - id: app-test
+        type: helm
+        agent: true
+        namespace: app
+        lockable: true
+```
+
+Turn fragments on with the chart value `configFragments.enabled` (`SIMPLECD_CONFIG_FRAGMENTS=true`).
+The name of the ConfigMap is free; the field `project` decides.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `project` | required | `owner/repo`; a fragment holds exactly one project |
+| `registries` | `defaults.registries` | like [`projects.<name>.registries`](#projects) |
+| `push` | `defaults.push` | like `projects.<name>.push` |
+| `targets` | none | [targets](#targets) of this project, without `project` |
+
+Rules:
+
+- `defaults` come only from the configuration file. The file can still list projects and targets, and it wins: a fragment cannot name a project or a target id that the file already has.
+- A project lives in one fragment, and target ids are unique across the file and all fragments. Of two fragments that collide, the one that was active first stays.
+- The server checks every fragment on its own, every 10 seconds. A fragment that does not fit keeps its last accepted content, and no other project is affected.
+- Deleting the ConfigMap removes the project like removing it from the file: the history stays.
+- When the server cannot list the ConfigMaps, it keeps the accepted fragments. It refuses to start while the listing fails.
+- A fragment that is invalid when the server starts is left out until it is fixed: the server has no accepted content of it yet.
+- A push target in a fragment needs its service account in the executor namespace, like every push target outside `values.config`.
+
+The server writes a receipt to the ConfigMap as annotations:
+
+| Annotation | Content |
+|---|---|
+| `simple-cd/accepted` | the SHA-256 (hex) of the `project.yaml` that is active; missing when none is |
+| `simple-cd/error` | why the current content is not active; missing when it is |
+
+Whoever writes a fragment waits until `simple-cd/accepted` is the hash of what they wrote; the Terraform module `project` does that.
+**Admin > Fragments** lists every fragment with its status, and the banner of a platform admin names rejected ones.
+
+Whoever may write ConfigMaps in the namespace of simple-cd can configure targets, see [Security](security.md#trust-boundaries).
+
 ## Removed fields
 
 Secrets no longer appear in the configuration.
@@ -219,6 +276,7 @@ The key names inside the secrets changed too: `private_key` is now `ssh_private_
 - A removed target is not cleaned up. Running push deployments finish, the history stays, pending ones fail, and its previews show up as orphaned. A job of its target agent fails with "target removed from the configuration".
 - A new push target needs its service account in the executor namespace. The chart creates one per push target in `values.config`; for a configuration managed elsewhere, create it yourself.
 - A renamed target counts as removed and newly created.
+- [Project fragments](#project-fragments) follow the same rules, each on its own.
 
 More in [Operations](operations.md#configuration-reload).
 
@@ -227,6 +285,9 @@ More in [Operations](operations.md#configuration-reload).
 ```sh
 simple-cd validate config.yaml
 # ok: 2 projects, 5 targets
+simple-cd validate config.yaml project-app.yaml project-tools.yaml   # with project fragments
 ```
+
+More files are the `project.yaml` of [project fragments](#project-fragments); `validate` checks them together with the configuration.
 
 The container image works too: `docker run --rm -v "$PWD":/work ghcr.io/mtze/simple-cd:<version> validate /work/config.yaml`.

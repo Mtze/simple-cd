@@ -23,6 +23,7 @@ To report a vulnerability, follow [SECURITY.md](https://github.com/Mtze/simple-c
 | `deploy.json` | image digests, chart version, auto-deploy requests | strict schema, digests required, never provenance |
 | `.cd.yaml` | chart, value mapping, file paths | strict schema, `oci://` charts only, paths must stay inside the repository |
 | Target configuration | everything about targets | strict schema, reviewed in Git |
+| Project fragments (ConfigMaps, only with `configFragments.enabled`) | one project and its targets each | the same schema and validation; never `defaults`, never a project or target id of the file or of an active fragment. Write access to ConfigMaps in the namespace of simple-cd is the right to configure targets |
 | Keycloak ID token | identity and roles | signature, issuer, audience and nonce |
 | Vault identity token of a target agent | which target the agent serves | signature against Vault's public keys, issuer, audience `simple-cd-server`, expiry, a non-empty `simple_cd_target` claim |
 | Target agent reports and results | the install state and the result of its own target's jobs | size limits, a fixed set of fields, only jobs of the target in the token and the claim of the run |
@@ -153,6 +154,7 @@ Push targets need `defaults.push` or a project's `push: true`, so a server canno
 - Several Compose target agents on one VM do not protect each other: each has the Docker socket, which is root on the VM, and can read the other agents' AppRole files.
 - Jobs of one target agent (several previews at once) share one pod. Secrets, `HOME` and registry logins stay per job.
 - Whoever applies the Terraform modules holds admin rights on simple-cd's objects in Vault, on the target clusters and on the configuration at once. Protect the state and the pipeline like the configuration repository.
+- With `configFragments.enabled` the server may list and patch every ConfigMap in its own namespace, including the one that holds the configuration file. Kubernetes RBAC cannot narrow that to labelled ConfigMaps.
 - The chart's NetworkPolicy for the server pod is off by default (`networkPolicy.enabled`), because its egress rules depend on where Postgres, Keycloak, Vault, GitHub and the registries are; turn it on with those rules.
 - Role changes and disabled users take effect within `SIMPLECD_ROLE_REFRESH` (default 5 minutes); during a Keycloak outage the old roles stay valid until the session expires (`SIMPLECD_SESSION_TTL`, default 4 hours). To lock someone out at once, remove the role in Keycloak and delete their sessions: `DELETE FROM sessions WHERE username = '<name>';`.
 - Webhook processing happens in memory after the `202` answer; a crash in between loses the event until it is redelivered.

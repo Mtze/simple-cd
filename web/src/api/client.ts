@@ -1,5 +1,5 @@
 import type {
-  AgentList, Artifact, AuditEvent, Deployment, DeploymentDetail, Me, Plan, Preview, Project,
+  AgentList, Artifact, AuditEvent, Deployment, DeploymentDetail, FragmentList, Me, Plan, Preview, Project,
   ProjectSummary, RoleList, Source, TargetDetail,
 } from './types';
 
@@ -87,6 +87,7 @@ export const api = {
   adminPreviews: () => request<Preview[]>('GET', '/api/admin/previews'),
   roles: () => request<RoleList>('GET', '/api/admin/roles'),
   agents: () => request<AgentList>('GET', '/api/admin/agents'),
+  fragments: () => request<FragmentList>('GET', '/api/admin/fragments'),
   logout: () => request<{ logoutUrl: string }>('POST', '/auth/logout'),
 };
 

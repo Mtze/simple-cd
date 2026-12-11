@@ -87,6 +87,17 @@ export type AgentRow = {
 
 export type AgentList = { agents: AgentRow[]; vaultError?: string };
 
+// A project fragment of the configuration: a ConfigMap with one project.
+export type FragmentStatus = {
+  name: string;
+  project: string;
+  targets: number;
+  accepted: string; // hash of the active content, empty when none is active
+  error?: string; // why the current content is not active
+};
+
+export type FragmentList = { fragments: FragmentStatus[] };
+
 export type Deployed = {
   deploymentId: number;
   artifactId?: number;
