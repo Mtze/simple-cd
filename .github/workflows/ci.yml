@@ -77,10 +77,10 @@ jobs:
         with: {persist-credentials: false}
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with: {terraform_wrapper: false}
-      - run: terraform fmt -check -recursive deploy/terraform e2e/terraform
+      - run: terraform fmt -check -recursive deploy/terraform e2e/terraform e2e/terraform-project
       - name: validate
         run: |
-          for d in deploy/terraform/vault deploy/terraform/target deploy/terraform/examples/complete e2e/terraform; do
+          for d in deploy/terraform/vault deploy/terraform/target deploy/terraform/project deploy/terraform/keycloak deploy/terraform/examples/complete deploy/terraform/examples/project e2e/terraform e2e/terraform-project; do
             terraform -chdir="$d" init -backend=false -input=false >/dev/null
             terraform -chdir="$d" validate
           done

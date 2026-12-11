@@ -55,6 +55,7 @@ vault kv put secret/simple-cd/server \
 ```
 
 The server reads them once at start, so restart it after a change.
+With the Terraform module [`keycloak`](terraform.md#module-keycloak), `oidc_client_secret` comes from its output.
 At start it also asks Vault for its own capabilities on target secrets and refuses to start when its token could read one, for example a root token.
 A `SIMPLECD_*` environment variable or its `_FILE` variant still wins over Vault, see [environment](../reference/environment.md).
 

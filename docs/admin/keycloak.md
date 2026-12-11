@@ -12,6 +12,9 @@ simple-cd logs users in with OpenID Connect (authorization code flow with PKCE) 
 1. TOC
 {:toc}
 
+The Terraform module [`keycloak`](terraform.md#module-keycloak) creates both clients, the mapper and the roles `platform-admin` and `viewer`; the module [`project`](terraform.md#module-project) creates a project's roles and assigns them to groups.
+The sections below say what they create, and how to do it by hand.
+
 ## Client
 
 Create an OpenID Connect client in your realm, for example with the client ID `simple-cd`:

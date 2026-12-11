@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Creates the end-to-end environment: a kind cluster running Vault, Keycloak,
-# Postgres, a fake GitHub API, simple-cd (installed with its own chart) and two
-# Helm target agents (installed with Terraform), next to a local OCI registry
+# Postgres, a fake GitHub API, simple-cd (installed with its own chart), two
+# Helm target agents (installed with Terraform) and a project that comes from
+# its own Terraform configuration, next to a local OCI registry
 # and a Compose target agent with its own Docker daemon. Safe to run again;
 # it rebuilds and redeploys.
 #
@@ -88,6 +89,11 @@ helm upgrade --install simple-cd deploy/helm/simple-cd --kube-context "$CTX" -n 
 for t in e2e-agent e2e-previews; do
   k -n "simple-cd-agent-$t" rollout status deploy/simple-cd-agent --timeout 3m
 done
+
+step "A project with its own Terraform configuration"
+# Its fragment needs the running server: the module waits for the receipt.
+terraform -chdir=e2e/terraform-project init -input=false -upgrade >/dev/null
+terraform -chdir=e2e/terraform-project apply -input=false -auto-approve
 
 step "Compose target agent"
 # A Docker-in-Docker daemon stands in for the VM, on the kind network so it

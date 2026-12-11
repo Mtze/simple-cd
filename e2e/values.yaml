@@ -28,6 +28,10 @@ httpRoute:
   parentRefs: [{name: e2e, namespace: simple-cd}]
   hostnames: [simple-cd.e2e.test]
 
+# e2e/terraform-project adds a project through a ConfigMap.
+configFragments:
+  enabled: true
+
 extraEnv:
   - {name: SIMPLECD_REGISTRY_PLAIN_HTTP, value: "kind-registry:5000"}
 

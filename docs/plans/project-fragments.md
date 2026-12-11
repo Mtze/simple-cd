@@ -24,7 +24,7 @@ The user chose fragments in ConfigMaps.
 5. **Keycloak:** the instance configuration creates the clients, the mapper, `platform-admin` and `viewer`. The project configuration creates the project and target roles and assigns them to groups (`exhaustive = false`); it creates the groups itself, outside the modules.
 6. **Modules:** one `target` call per target (it needs the providers of its own cluster) and one `project` call per configuration.
 7. **Vault across states:** `target` looks up the auth mounts by their fixed names with data sources; no remote state.
-8. **Receipt:** the server writes `simple-cd/accepted` and `simple-cd/error`; the module `project` uses `kubernetes_manifest` and waits for the hash.
+8. **Receipt:** the server writes `simple-cd/accepted` and `simple-cd/error`; the module `project` waits and checks the hash. The first plan was `kubernetes_manifest` with its `wait` block. Against a real cluster that fails every update with "Provider produced inconsistent result after apply", because the server changes an annotation of the object during the apply, and `computed_fields` does not prevent it (provider 3.6.0). So the module writes a plain ConfigMap that ignores annotation changes, waits 15 seconds and reads the receipt; a rejection fails the apply with the server's reason.
 9. **Switch:** `SIMPLECD_CONFIG_FRAGMENTS=true`, chart `configFragments.enabled`, only the server's own namespace. The file keeps `projects` and `targets` for good.
 10. **Delivery:** two pull requests on top of the target agents: the server first, then the modules.
 
@@ -42,7 +42,7 @@ The user chose fragments in ConfigMaps.
 ### 2. Terraform modules
 
 - `target`: typed inputs with validation for every target field, Ansible targets, Vault mounts through data sources, the entry without `project`.
-- `project` (new): the fragment as `kubernetes_manifest` with the wait for the receipt, service accounts of push targets, project and target roles, group assignments.
+- `project` (new): the fragment as a ConfigMap with the check of the receipt, service accounts of push targets, project and target roles, group assignments.
 - `keycloak` (new): both clients, the ID token mapper, `platform-admin` and `viewer`.
 - `examples/`: an instance configuration and a project configuration.
 - End-to-end test: fragments on, one project through the module `project`, a comparison of `GET /api/admin/roles` with the modules' roles.
@@ -55,4 +55,4 @@ The user chose fragments in ConfigMaps.
 
 ## Verified
 
-See the pull requests.
+See the pull requests: the server in Mtze/simple-cd#8, the modules in the one that follows it.
